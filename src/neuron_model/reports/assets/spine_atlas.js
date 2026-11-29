@@ -162,9 +162,24 @@ function drawNeighbors() {
   const cells = [];
   rows.forEach((s, r) => nb[s.index].forEach(([j, d], c) => cells.push({r, c, j, d, src: s})));
   const meshes = cells.map(x => unpackMesh(D.meshes[PTS.mesh[x.j]]));
-  const range = cubeRange(meshes);
-  const nr = rows.length, gap = 0.012, top = 0.94;
-  const lay = layout({margin: {l: 0, r: 0, t: 8, b: 0}, showlegend: false, annotations: []});
+  // more than 9 cells: one 3-D scene with the meshes laid out on a grid (every scene costs a WebGL context, a browser
+  // keeps at most ~16 per page, the map and the viewer need theirs)
+  if (cells.length > 9) { drawNeighborsGrid(cells, meshes, rows.length, k, i); return; }
+  // tight grid: square cells (the panel height follows its width), no gaps, the camera close to the common cube
+  // common cube from the 0.5-99.5 % of all vertices (a detached fragment of a generated mesh is clipped, not zoomed out to)
+  const pct = (a, q) => a[Math.min(a.length - 1, Math.max(0, Math.floor(q * a.length)))];
+  const lo = [], hi = [];
+  for (const ax of ['x', 'y', 'z']) {
+    const all = Float64Array.from(meshes.flatMap(m => m[ax])).sort();
+    lo.push(pct(all, 0.005)); hi.push(pct(all, 0.995));
+  }
+  const half = Math.max(...hi.map((h, d) => h - lo[d])) * 0.56;
+  const range = lo.map((l, d) => [(l + hi[d]) / 2 - half, (l + hi[d]) / 2 + half]);
+  const nr = rows.length, gap = 0.0, lab = 18;
+  const cellH = Math.round((box.clientWidth || 900) / k * 0.7);
+  box.style.height = (nr * (cellH + lab)) + 'px';
+  const top = 1.0, labFrac = lab / (nr * (cellH + lab));
+  const lay = layout({margin: {l: 0, r: 0, t: 0, b: 0}, showlegend: false, annotations: []});
   const traces = [];
   cells.forEach((x, n) => {
     const scene = n === 0 ? 'scene' : 'scene' + (n + 1);
@@ -172,7 +187,8 @@ function drawNeighbors() {
     const color = x.src.kind === 'real' ? P.mesh_real : x.src.color;
     traces.push(Object.assign(meshTrace(meshes[n], color, x.src.name), {scene: scene, customdata: [x.j], hoverinfo: 'text',
       text: `${x.src.name}<br>расстояние ${fmt(x.d)}<br>${nbMetricText(x.j)}`, hoverlabel: {align: 'left'}}));
-    lay[scene] = scene3d(range, {domain: {x: [x.c / k + gap, (x.c + 1) / k - gap], y: [y0, y1 - 0.035]}});
+    lay[scene] = scene3d(range, {domain: {x: [x.c / k + gap, (x.c + 1) / k - gap], y: [y0, y1 - labFrac]},
+      camera: {eye: {x: 1.55 * 0.62, y: 0.95 * 0.62, z: 1.05 * 0.62}, up: {x: 0, y: 1, z: 0}}});
     const self = x.j === i ? ' · выбранный' : '';
     lay.annotations.push({text: `<b>${x.src.name}</b> #${x.c + 1}${self} · d = ${fmt(x.d)}`, x: (x.c + 0.5) / k, y: y1, xref: 'paper', yref: 'paper',
       showarrow: false, yanchor: 'top', font: {size: 11, color: x.j === i ? P.ink : P.ink_secondary}});
@@ -184,6 +200,47 @@ function drawNeighbors() {
   note.textContent = 'Расстояние — евклидово между средними апостериорного распределения VAE во всём латентном пространстве (не на плоской карте). '
     + 'Соседи ищутся только среди шипиков, сетки которых есть на странице; для шипика из того же источника первым идёт он сам (d = 0). '
     + 'Сетки в одном масштабе; наведите курсор, чтобы увидеть длину, объём и площадь.';
+}
+function drawNeighborsGrid(cells, meshes, nr, k, i) {
+  const box = $('neighbors'), note = $('neighborsNote');
+  // spine frame: base centre at the origin, axis +y. Every mesh keeps its own frame (base on the row line, axis vertical);
+  // columns along x, rows down along y, one common scale, front view. Cell size from the 98th percentile of the vertex
+  // extents (a detached fragment of a generated mesh must not blow the grid up; it is clipped by the axis ranges)
+  const q98 = a => { const s = Float64Array.from(a).sort(); return s[Math.min(s.length - 1, Math.floor(0.98 * s.length))]; };
+  let wx = 0, hy = 0;
+  for (const m of meshes) {
+    wx = Math.max(wx, q98(m.x.map(Math.abs)), q98(m.z.map(Math.abs)));
+    hy = Math.max(hy, q98(m.y.map(v => Math.max(v, 0))));
+  }
+  const dx = wx * 2.5, dy = hy * 1.4;
+  const traces = [], ann = [];
+  cells.forEach((x, n) => {
+    const m = meshes[n], ox = x.c * dx, oy = -x.r * dy;
+    const shifted = {x: m.x.map(v => v + ox), y: m.y.map(v => v + oy), z: m.z, i: m.i, j: m.j, k: m.k};
+    const color = x.src.kind === 'real' ? P.mesh_real : x.src.color;
+    traces.push(Object.assign(meshTrace(shifted, color, x.src.name), {customdata: Array(shifted.x.length).fill(x.j), hoverinfo: 'text',
+      text: `${x.src.name} #${x.c + 1}<br>расстояние ${fmt(x.d)}<br>${nbMetricText(x.j)}`, hoverlabel: {align: 'left'}}));
+    const self = x.j === i ? ' (выбранный)' : '';
+    ann.push({x: ox, y: oy + hy * 1.15, z: 0, text: `#${x.c + 1} · d = ${fmt(x.d)}${self}`,
+      showarrow: false, font: {size: 11, color: x.j === i ? P.ink : P.ink_secondary}});
+    if (x.c === 0) ann.push({x: -dx * 0.6, y: oy + hy * 0.5, z: 0, text: `<b>${x.src.name}</b>`, xanchor: 'right', showarrow: false,
+      font: {size: 12, color: P.ink}});
+  });
+  // explicit ranges covering the whole grid with its captions; the axes keep one scale (aspect ratio = extents)
+  const xr = [-dx * 1.6, (k - 0.5) * dx], yr = [-(nr - 1) * dy - hy * 0.15, hy * 1.3], zr = [-wx, wx];
+  const ext = [xr[1] - xr[0], yr[1] - yr[0], zr[1] - zr[0]], S = Math.max(...ext);
+  const ax = r => ({range: r, showticklabels: false, title: {text: ''}, showgrid: false, zeroline: false, showbackground: false, showspikes: false, visible: false});
+  const lay = layout({margin: {l: 0, r: 0, t: 0, b: 0}, showlegend: false,
+    scene: {aspectmode: 'manual', aspectratio: {x: ext[0] / S, y: ext[1] / S, z: ext[2] / S}, xaxis: ax(xr), yaxis: ax(yr), zaxis: ax(zr), annotations: ann,
+      camera: {eye: {x: 0, y: 0, z: 0.95}, up: {x: 0, y: 1, z: 0}, center: {x: 0, y: 0, z: 0}}}});
+  if (!box._fullData) box.innerHTML = '';
+  Plotly.react(box, traces, lay, PLOT_CONFIG);
+  NB_CELLS = cells;
+  if (!box._nbClick) { box._nbClick = true; box.on('plotly_click', ev => { const p = ev.points && ev.points[0]; if (p && p.data && p.data.customdata) select(p.data.customdata[0]); }); }
+  note.textContent = 'Расстояние — евклидово между средними апостериорного распределения VAE во всём латентном пространстве (не на плоской карте). '
+    + 'Соседи ищутся только среди шипиков, сетки которых есть на странице; для шипика из того же источника первым идёт он сам (d = 0). '
+    + `Все ${cells.length} сеток в одной сцене, в одном масштабе, вид спереди (основание внизу); вращение и масштаб общие. `
+    + 'Наведите курсор, чтобы увидеть длину, объём и площадь; щелчок по сетке выбирает этот шипик.';
 }
 function drawViewer() {
   const box = $('viewerNote'), shown = [];
