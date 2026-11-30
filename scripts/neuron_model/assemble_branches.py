@@ -13,7 +13,8 @@ trunk radius at the placement (``--context-spines``). ``--spines-by-type excitat
 each branch takes its spines from the pool of its cell type (e.g. a generator conditioned on the type), branches of
 other / unknown types from ``--spines``. Options of the algorithm: ``configs/neuron-model/assembly/default.yaml`` (+ ``key=value`` overrides).
 
-Writes ``<tp-dir>/assembly_<date>/``: ``meshes/branch_<i>.ply`` (one closed surface per branch), ``assembly_branches.parquet``
+Writes ``<tp-dir>/assembly_<date>/``: ``meshes/branch_<i>.ply`` (one closed surface per branch), ``labels/branch_<i>.npz``
+(``face_label`` per face: 0 trunk, k spine of placement k - 1, -1 unknown; exact, from Manifold's triangle provenance), ``assembly_branches.parquet``
 (checks per branch), ``assembly_spines.parquet`` (per placement: spine used, immersion depth, attempts, reasons),
 ``spine_pool_rejected.parquet`` and ``assembly_info.json``.
 """
@@ -124,6 +125,11 @@ def main() -> None:
             path = out / "meshes" / f"branch_{i:05d}.ply"
             trimesh.Trimesh(res.vertices, res.faces, process=False).export(path)
             row["mesh_path"] = str(path.relative_to(out))
+            if res.face_labels is not None:  # exact trunk / spine label per face (segmentation training, 2026-12-01)
+                (out / "labels").mkdir(exist_ok=True)
+                lpath = out / "labels" / f"branch_{i:05d}.npz"
+                np.savez_compressed(lpath, face_label=res.face_labels)
+                row["labels_path"] = str(lpath.relative_to(out))
         brows.append(row)
         srows.extend({"branch_index": i, "spine_pool": pool_name, **r} for r in res.spines)
 

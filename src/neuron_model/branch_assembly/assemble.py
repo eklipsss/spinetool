@@ -64,6 +64,10 @@ class AssemblyResult:
     faces: Optional[np.ndarray]
     branch: Dict[str, Any]
     spines: List[Dict[str, Any]] = field(default_factory=list)
+    # per face of ``faces``: 0 = trunk, k = spine of placement k - 1 (``spines[k - 1]``), -1 = unknown origin; exact, from
+    # the triangle provenance Manifold keeps through the boolean union and the simplification (2026-12-01: labels for
+    # training spine segmentation on synthetic branches)
+    face_labels: Optional[np.ndarray] = None
 
 
 def _manifold(vertices: np.ndarray, faces: np.ndarray):
@@ -71,6 +75,21 @@ def _manifold(vertices: np.ndarray, faces: np.ndarray):
 
     mf = m3d.Manifold(m3d.Mesh64(vert_properties=np.ascontiguousarray(vertices, dtype=np.float64), tri_verts=np.ascontiguousarray(faces, dtype=np.uint64)))
     return mf, str(mf.status()).split(".")[-1]
+
+
+def provenance_labels(mesh_gl, n_faces: int, label_of_id: Dict[int, int]) -> np.ndarray:
+    """Per-face label from Manifold's triangle provenance: the triangles of run r (``run_index[r]:run_index[r + 1]``,
+    in units of ``tri_verts`` entries, 3 per triangle) come from the input mesh with ``run_original_id[r]``; an id not in
+    ``label_of_id`` -> -1. Edge flips (``flip_needles``) rewrite faces in place, so face positions keep their labels."""
+    labels = np.full(int(n_faces), -1, dtype=np.int32)
+    run_index = np.asarray(mesh_gl.run_index, dtype=np.int64)
+    run_ids = np.asarray(mesh_gl.run_original_id, dtype=np.int64)
+    if len(run_index) < 2:
+        return labels
+    per = 3 if run_index[-1] == 3 * n_faces else 1
+    for a, b, oid in zip(run_index[:-1], run_index[1:], run_ids):
+        labels[a // per:b // per] = label_of_id.get(int(oid), -1)
+    return labels
 
 
 def rotation(tangent: np.ndarray, normal: np.ndarray) -> np.ndarray:
@@ -229,6 +248,8 @@ def assemble_branch(trunk_record: Dict[str, Any], s: Sequence[float], theta: Seq
     trunk.gamma = trunk.gamma - origin  # work near 0, shift back on output
     tv, tf = trunk_mesh(trunk, cfg.trunk_n_theta)
     trunk_mf, status = _manifold(tv, tf)
+    trunk_mf = trunk_mf.as_original()  # a unique original id: its triangles stay identifiable after the union
+    label_of_id = {int(trunk_mf.original_id()): 0}
     branch: Dict[str, Any] = {"length_nm": trunk.length, "n_placements": int(len(s)), "trunk_status": status, "seam_remesh": "none"}
     if status != "NoError":
         branch.update(status="failed", reason=f"trunk_mesh:{status}")
@@ -257,6 +278,8 @@ def assemble_branch(trunk_record: Dict[str, Any], s: Sequence[float], theta: Seq
                         reason = "collides"
                         break
             if reason is None:
+                mf = mf.as_original()
+                label_of_id[int(mf.original_id())] = i + 1
                 accepted.append((mf, box))
                 row.update(status="placed", spine_key=sp.key, attachment_method=sp.attachment_method, base_radius_nm=sp.base_radius_nm, delta_nm=pose["delta_nm"], attempts=attempt + 1,
                            radius_at_s=pose["radius_at_s"], penetration_fraction=pose.get("penetration_fraction", 0.0),
@@ -272,10 +295,14 @@ def assemble_branch(trunk_record: Dict[str, Any], s: Sequence[float], theta: Seq
     union, sliver_info = drop_slivers(union, cfg.sliver_max_area_nm2)
     branch.update(sliver_info)
 
+    face_labels = None
+
     def export(mf):
+        nonlocal face_labels
         out = mf.to_mesh64()
         v = np.asarray(out.vert_properties, dtype=np.float64)[:, :3] + origin
         f = np.asarray(out.tri_verts, dtype=np.int64)
+        face_labels = provenance_labels(out, len(f), label_of_id)
         return v, f, trimesh.Trimesh(v, f, process=False)
 
     verts, faces, mesh = export(union)
@@ -307,6 +334,9 @@ def assemble_branch(trunk_record: Dict[str, Any], s: Sequence[float], theta: Seq
         faces, n_flips = flip_needles(verts, faces)
         mesh = trimesh.Trimesh(verts, faces, process=False)
         areas = mesh.area_faces
+    if face_labels is not None:
+        branch["n_faces_spine"] = int((face_labels > 0).sum())
+        branch["n_faces_unknown_origin"] = int((face_labels < 0).sum())
     branch["n_degenerate_faces_before_simplify"] = n_degenerate_raw
     branch["simplify_tolerance_used_nm"] = used_tol
     branch["n_needle_flips"] = int(n_flips)
@@ -328,7 +358,7 @@ def assemble_branch(trunk_record: Dict[str, Any], s: Sequence[float], theta: Seq
         import json
 
         branch["components_json"] = json.dumps(component_report(mesh, spine_rows), default=float)
-    return AssemblyResult(verts, faces, branch, spine_rows)
+    return AssemblyResult(verts, faces, branch, spine_rows, face_labels)
 
 
 def config_dict(cfg: AssemblyConfig) -> Dict[str, Any]:

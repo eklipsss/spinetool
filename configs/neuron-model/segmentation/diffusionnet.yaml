@@ -1,0 +1,59 @@
+# Spine segmentation on branch meshes: DiffusionNet (src/neuron_model/segmentation), pilot P1 of
+# docs/neuron-model/applied-tasks-review.md. Sample indexes come from scripts/neuron_model/export_segmentation_samples.py.
+#   python scripts/neuron_model/train_spine_segmentation.py --config configs/neuron-model/segmentation/diffusionnet.yaml \
+#     "data.train.indexes=[<out>/index_minnie65.parquet]" "data.val.indexes=[<out>/index_minnie65.parquet]"
+# Regimes (section 2.3): real only with data.train.real_neuron_fraction 1 / 0.1 / 0.01; synthetic only (train.indexes =
+# index_synthetic_*); synthetic -> real: model.init_checkpoint=<synthetic run>/checkpoints/latest.pt + real indexes.
+defaults: [../base/experiment.yaml]
+name: spine-seg-diffusionnet
+
+data:
+  label_key: vertex_label          # spines/ (primary) of real samples, exact provenance labels of synthetic ones
+  operator_cache: null             # null = next to each sample (<stem>.ops_k<k>.npz)
+  train:
+    indexes: []
+    split: train                   # real samples: neuron split column of the index; synthetic samples are always kept
+    sources: null                  # e.g. [minnie65] or [synthetic]
+    min_spines: 1                  # branches with at least one labelled spine (no axons / spine-free branches yet)
+    max_vertices: 120000
+    real_neuron_fraction: 1.0
+  val:
+    indexes: []
+    split: val
+    min_spines: 1
+    max_vertices: 120000
+
+model:
+  inputs: [hks]                    # [hks] (rotation invariant) or [hks, xyz] (xyz randomly rotated in training)
+  hks_times: null                  # null = 16 scales geometric 1e-3 .. 10 um^2
+  k_eig: 128
+  width: 128
+  n_blocks: 4
+  dropout: 0.0
+  use_gradients: true
+  init_checkpoint: null            # synthetic -> real fine-tuning
+
+optimizer:
+  lr: 1.0e-3
+  weight_decay: 0.0
+
+loss:
+  spine_weight: 2.0                # spines are ~10 % of the vertex area of a labelled branch
+
+train:
+  max_steps: 20000
+  accumulation_steps: 8            # one mesh per micro-batch
+  clip_norm: 1.0
+  ema_decay: null
+  log_every: 100
+  validate_every: 1000
+  checkpoint_every: 1000
+  keep_every: 1000                 # every checkpoint kept (curves; the project rule)
+  sample_every: 100000000
+  tracked_metrics: {val_loss: min}
+
+evaluation:
+  label_keys: [vertex_label, vertex_label_alt]   # primary labels and NEURD (real Minnie65); synapse metrics if present
+  max_train_samples: 200
+  min_instance_vertices: 10
+  iou_threshold: 0.5

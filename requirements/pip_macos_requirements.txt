@@ -12,3 +12,6 @@ manifold3d
 # Web application of the branch generator (src/neuron_model/webapp/server.py, scripts/neuron_model/run_webapp.py)
 fastapi
 uvicorn
+# Spine segmentation (src/neuron_model/segmentation/operators.py): intrinsic-Delaunay Laplacian, robust on non-manifold EM
+# meshes; optional (without it the plain cotangent Laplacian is used)
+robust_laplacian

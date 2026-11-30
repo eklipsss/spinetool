@@ -265,3 +265,26 @@ def test_assemble_script_takes_the_pool_of_the_branch_cell_type(tmp_path):
     used = placed.groupby("branch_index")["spine_key"].agg(set).to_dict()
     assert used == {0: {"exc_spine.off"}, 1: {"inh_spine.off"}, 2: {"default_spine.off"}}
     assert (bt["status"] == "ok").all()
+
+
+def test_face_labels_are_exact_and_follow_the_spines(pool):
+    """Face labels from Manifold provenance: trunk faces lie on the trunk tube, spine k faces lie near its anchor."""
+    rec = _trunk()
+    s = np.array([1000.0, 2500.0, 4000.0])
+    theta = np.array([0.0, 2.0, -2.0])
+    res = assemble_branch(rec, s, theta, pool, AssemblyConfig(seed=1))
+    lab = res.face_labels
+    assert lab is not None and len(lab) == len(res.faces) and (lab >= 0).all()
+    assert set(np.unique(lab)) == {0, 1, 2, 3}
+    centers = res.vertices[res.faces].mean(axis=1)
+    axis_dist = np.hypot(centers[:, 1] - 1e5, centers[:, 2] - 1e5)  # straight trunk along x through (y, z) = (1e5, 1e5)
+    trunk = lab == 0
+    side = (centers[:, 0] > 1e5 + 100) & (centers[:, 0] < 1e5 + 5900)  # the end caps are trunk too, but not on the tube
+    assert np.abs(axis_dist[trunk & side] - 300.0).max() < 15.0  # on the tube (polygonal, 300 nm radius)
+    assert (axis_dist[~trunk] > 280.0).all()  # spine faces are outside the trunk (the immersed base was removed)
+    rows = {r["spine_index"]: r for r in res.spines}
+    for k in (1, 2, 3):
+        anchor = np.array([rows[k - 1]["anchor_x"], rows[k - 1]["anchor_y"], rows[k - 1]["anchor_z"]])
+        d = np.linalg.norm(centers[lab == k] - anchor, axis=1)
+        assert d.max() < 1600.0  # spine of placement k - 1: within its own extent (neck 600-800 nm + head)
+    assert res.branch["n_faces_unknown_origin"] == 0 and res.branch["n_faces_spine"] == int((lab > 0).sum())
