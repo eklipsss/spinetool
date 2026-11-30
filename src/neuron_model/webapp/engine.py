@@ -6,7 +6,7 @@ assembly) for a single request; nothing is re-implemented, the engine only wires
 1. ``generate_trunks`` (T0 with the geometric checks of ``limits.json``; a trunk rejected ``max_attempts`` times is an error);
 2. ``covariates_from_trunk`` + ``CountModel.sample`` (one generated branch = its own neuron: the neuron effect is drawn;
    the detailed cell type enters the count design when P0 has a column for it);
-3. ``generate_placements`` (positions by the inverse CDF, uniform angles, d_min);
+3. ``generate_placements`` (P0: inverse CDF + uniform angles; P1: Strauss process given N, Metropolis-Hastings);
 4. a ``SpineSource`` gives the pool of spine meshes for the request: ``LibrarySpineSource`` takes the most specific key
    of the bundle's spine library (``<species>/<cell type>/<detailed type>`` -> ... -> ``any``) and reports the key used;
 5. ``assemble_branch`` (base size matched to the trunk radius when the bundle has a ``ContextSelector``).
@@ -45,7 +45,7 @@ FIELD_NAMES_RU = {"species": "вид", "cell_type_binary": "тип клетки"
 
 
 class RequestError(ValueError):
-    """Invalid request: ``errors`` = [{"field", "message"}] (messages in Russian, for the page)."""
+    """Invalid request: ``errors`` = [{"field", "message"}]."""
 
     def __init__(self, errors: List[Dict[str, str]]) -> None:
         super().__init__("; ".join(f"{e['field']}: {e['message']}" for e in errors))
@@ -90,18 +90,18 @@ class LibrarySpineSource:
 
     def _prepared(self, key: str):
         if key not in self._cache:  # a race only builds the same objects twice: harmless
-            lib = self.bundle.library(key)
-            pool = lib.pool(self.bundle.assembly.base_band_nm)
+            lib = self.bundle.library(key)  # библиотека сеток шипиков для ключа
+            pool = lib.pool(self.bundle.assembly.base_band_nm)  # пул сеток с найденными основаниями
             selector = self.bundle.context_selector
             if selector is not None and not np.isfinite([sp.base_radius_nm for sp in pool.spines]).any():
                 selector = None  # no base area in this library: uniform choice (SpineChooser would refuse)
-            self._cache[key] = (pool, SpineChooser(pool, selector), {sp.key: lib.spine_metrics(i) for i, sp in enumerate(pool.spines)})
+            self._cache[key] = (pool, SpineChooser(pool, selector), {sp.key: lib.spine_metrics(i) for i, sp in enumerate(pool.spines)})  # выбор шипика по радиусу ствола + морфометрики
         return self._cache[key]
 
     def select(self, request: Mapping[str, Any]) -> SpineSelection:
-        chain = library_key_chain(request.get("species"), request.get("cell_type_binary"), request.get("cell_type"))
+        chain = library_key_chain(request.get("species"), request.get("cell_type_binary"), request.get("cell_type"))  # ключи библиотеки от частного к общему
         available = set(self.bundle.library_keys)
-        key = next((k for k in chain if k in available), None)
+        key = next((k for k in chain if k in available), None)  # первый ключ, который есть в наборе
         if key is None:
             raise GenerationError(f"spine library has none of the keys {chain} (bundle keys {sorted(available)})")
         pool, chooser, metrics = self._prepared(key)
@@ -149,18 +149,18 @@ class LiveSpineSource:
             from ..spine_generation.models.spine_mogen.pointinfinity import PointInfinity, PointInfinityConfig
             from ..spine_generation.reconstruction.screened_poisson import PoissonParams
 
-            run = open_run(self.run_dir)
+            run = open_run(self.run_dir)  # S (живой режим): папка обучения MoGen
             cfg = run.load_config()
-            model = PointInfinity(PointInfinityConfig(**json.loads((run.root / "model_config.json").read_text())))
-            payload = CheckpointManager(run.checkpoints).load(self.checkpoint, restore_rng=False)
+            model = PointInfinity(PointInfinityConfig(**json.loads((run.root / "model_config.json").read_text())))  # сеть MoGen (PointInfinity)
+            payload = CheckpointManager(run.checkpoints).load(self.checkpoint, restore_rng=False)  # контрольная точка
             state = payload["state"]
-            model.load_state_dict(state["ema"]["model"] if "ema" in state else state["model"])
+            model.load_state_dict(state["ema"]["model"] if "ema" in state else state["model"])  # веса EMA
             device = get_device(self.device_pref)
-            model.to(device).eval()
-            rec_cfg = load_config(resolve_path(cfg["reconstruction"]["poisson_config"]))
+            model.to(device).eval()  # GPU, режим вывода
+            rec_cfg = load_config(resolve_path(cfg["reconstruction"]["poisson_config"]))  # настройки реконструкции сетки (d8_pw8)
             self._loaded = {
                 "model": model, "device": device, "flow": cfg["flow"], "data": cfg["data"],
-                "encoder": ConditionEncoder.load(run.root / "condition_encoder.json"),
+                "encoder": ConditionEncoder.load(run.root / "condition_encoder.json"),  # кодировщик условий
                 "poisson": PoissonParams.from_mapping(rec_cfg["poisson"]), "k_normal": int(rec_cfg["normals"]["k_normal"]),
                 "postprocess": rec_cfg["postprocess"], "checkpoint_id": f"{run.experiment_id}:{self.checkpoint}:step{payload['step']}",
             }
@@ -175,28 +175,28 @@ class LiveSpineSource:
         from .bundle import build_spine_library
 
         m = self._load()
-        condition = {b: request.get(b) for b in self.condition_blocks if request.get(b) not in (None, UNKNOWN)}
-        cond_vec = m["encoder"].encode(condition)
+        condition = {b: request.get(b) for b in self.condition_blocks if request.get(b) not in (None, UNKNOWN)}  # условия запроса: вид, тип клетки
+        cond_vec = m["encoder"].encode(condition)  # вектор условий для MoGen
         key = "live/" + "/".join(str(condition[b]) for b in self.condition_blocks if b in condition)
         # seed of the spines: a stream of the request seed separate from the four streams of BranchGenerator.generate
         seed = int(np.random.SeedSequence([int(request.get("seed", 0)), 5]).generate_state(1)[0] % (2**31 - 1))
-        clouds = generate_point_clouds(
+        clouds = generate_point_clouds(  # MoGen: облака точек (ОДУ flow matching + guidance)
             m["model"], n_samples=self.n_spines, n_points=int(m["data"]["n_points"]), coord_scale=float(m["data"]["coord_scale"]),
             n_steps=int(self.n_steps or m["flow"]["inference_steps"]), schedule=m["flow"].get("inference_schedule", "mogen_cosine"),
             seed=seed, device=m["device"], batch_size=self.batch_size, cond=cond_vec, guidance=self.guidance)
         with tempfile.TemporaryDirectory(prefix="webapp_live_") as tmp:
             files = []
             for i, cloud in enumerate(clouds):
-                rec = pointcloud_to_mesh(cloud, k_normal=m["k_normal"], poisson=m["poisson"], postprocess_cfg=m["postprocess"],
+                rec = pointcloud_to_mesh(cloud, k_normal=m["k_normal"], poisson=m["poisson"], postprocess_cfg=m["postprocess"],  # облако -> нормали -> Screened Poisson -> сетка
                                          check_self_intersections=False)
                 if rec["mesh_postprocessed"] is not None:
                     path = Path(tmp) / f"spine_{i:04d}.off"
                     write_mesh_off(path, rec["mesh_postprocessed"])
                     files.append(path)
-            lib, rejected = build_spine_library(key, files, Path(tmp), compute_morphometrics=self.compute_morphometrics)
+            lib, rejected = build_spine_library(key, files, Path(tmp), compute_morphometrics=self.compute_morphometrics)  # проверки и морфометрики, как при сборке библиотеки
         if not len(lib):
             raise GenerationError(f"живая генерация: ни одна из {self.n_spines} сеток шипиков не прошла проверки ({rejected[:3]})")
-        pool = lib.pool(self.bundle.assembly.base_band_nm)
+        pool = lib.pool(self.bundle.assembly.base_band_nm)  # пул сеток для сборки
         selector = self.bundle.context_selector
         if selector is not None and not np.isfinite([sp.base_radius_nm for sp in pool.spines]).any():
             selector = None
@@ -268,7 +268,7 @@ class BranchGenerator:
         # Live generation by the conditional MoGen of a training run (GPU + pymeshlab, ~20-60 s per branch):
         #     BranchGenerator(bundle, spine_source=LiveSpineSource(bundle, "runs/training/neuron-model/<mogen run>"))
         # or from the command line: run_webapp.py --spine-source live --mogen-run <run>.
-        self.spine_source = spine_source or LibrarySpineSource(bundle)
+        self.spine_source = spine_source or LibrarySpineSource(bundle)  # источник шипиков: по умолчанию библиотека
 
     # ---- request ------------------------------------------------------------------------------------------------------
     def normalize(self, request: Mapping[str, Any]) -> Dict[str, Any]:
@@ -346,18 +346,18 @@ class BranchGenerator:
 
     # ---- generation ---------------------------------------------------------------------------------------------------
     def generate(self, request: Mapping[str, Any]) -> GenerationResult:
-        q = self.normalize(request)
-        warnings = self.request_warnings(q)
+        q = self.normalize(request)  # проверка и нормализация запроса
+        warnings = self.request_warnings(q)  # предупреждения о запросе
         b = self.bundle
         timings: Dict[str, float] = {}
         started = time.perf_counter()
-        seed_trunk, seed_count, seed_place, seed_assembly = (int(x) for x in np.random.SeedSequence(q["seed"]).generate_state(4))
+        seed_trunk, seed_count, seed_place, seed_assembly = (int(x) for x in np.random.SeedSequence(q["seed"]).generate_state(4))  # 4 независимых потока случайных чисел
 
         # "unknown" compartment of the page = None for the models (the design's own "unknown" column / group)
         compartment = None if q["compartment"] == UNKNOWN else q["compartment"]
-        t_req = {"species": q["species"], "cell_type_binary": q["cell_type_binary"], "compartment": compartment, "length_nm": q["length_nm"],
+        t_req = {"species": q["species"], "cell_type_binary": q["cell_type_binary"], "compartment": compartment, "length_nm": q["length_nm"],  # условия ветви для T0
                  "step_nm": b.manifest["defaults"].get("step_nm"), "soma_distance_start_nm": q["soma_distance_start_nm"], "is_terminal": q["is_terminal"]}
-        trunks, t_summary = generate_trunks(b.t0_model, [t_req], b.trunk_limits, seed=seed_trunk, model_id=f"t0-{b.manifest['sources'].get('t0_model')}")
+        trunks, t_summary = generate_trunks(b.t0_model, [t_req], b.trunk_limits, seed=seed_trunk, model_id=f"t0-{b.manifest['sources'].get('t0_model')}")  # T: модель ствола T0
         trunk = trunks[0]
         if trunk is None:
             raise GenerationError(f"ствол не прошёл геометрические проверки ни в одной из {t_summary['n_attempts']} попыток "
@@ -366,33 +366,33 @@ class BranchGenerator:
 
         mark = time.perf_counter()
         p0 = b.p0
-        cov = [covariates_from_trunk(trunk, {**t_req, "cell_type": q["cell_type"]}, "gen0")]
-        data = build_count_data(p0["design"], cov, p0["count_model"].exposure)
-        n_requested = int(p0["count_model"].sample(data, np.random.default_rng(seed_count))[0])
+        cov = [covariates_from_trunk(trunk, {**t_req, "cell_type": q["cell_type"]}, "gen0")]  # P: признаки ветви по сгенерированному стволу
+        data = build_count_data(p0["design"], cov, p0["count_model"].exposure)  # P0: матрица признаков
+        n_requested = int(p0["count_model"].sample(data, np.random.default_rng(seed_count))[0])  # P0: число шипиков (ZINB)
         n_used = n_requested
         max_spines = int(b.manifest["limits"].get("max_spines", 0) or 0)
         if max_spines and n_requested > max_spines:
             n_used = max_spines
             warnings.append(f"модель P выбрала {n_requested} шипиков, поставлено не больше {max_spines} (ограничение сервера)")
-        placement = generate_placements([trunk], [n_used], p0["position_model"], d_min_nm=p0["d_min_nm"],
+        placement = generate_placements([trunk], [n_used], p0["position_model"], d_min_nm=p0["d_min_nm"],  # P1: положения шипиков (процесс Штрауса)
                                         soma_start_nm=[q["soma_distance_start_nm"]], seed=seed_place)[0]
         if not placement["d_min_satisfied"]:
             warnings.append("положения шипиков не удовлетворили d_min за отведённое число попыток")
         timings["placement"] = time.perf_counter() - mark
 
         mark = time.perf_counter()
-        sel = self.spine_source.select(q)
+        sel = self.spine_source.select(q)  # S: пул шипиков (библиотека или живая генерация)
         if sel.fallback:
             warnings.append(f"библиотеки шипиков «{sel.requested_keys[0]}» нет, использована «{sel.key}»")
         cfg = b.assembly
-        res = assemble_branch(trunk, placement["s"], placement["theta"], sel.pool, cfg, np.random.default_rng(seed_assembly), chooser=sel.chooser)
+        res = assemble_branch(trunk, placement["s"], placement["theta"], sel.pool, cfg, np.random.default_rng(seed_assembly), chooser=sel.chooser)  # сборка: шипики на ствол, объединение сеток
         if res.vertices is None:
             raise GenerationError(f"сборка ветви не удалась: {res.branch.get('reason')}")
         timings["assembly"] = time.perf_counter() - mark
 
         mark = time.perf_counter()
-        dense = densify(trunk, cfg.trunk_step_nm)
-        tv, tf = trunk_mesh(dense, cfg.trunk_n_theta)
+        dense = densify(trunk, cfg.trunk_step_nm)  # плотная центральная линия
+        tv, tf = trunk_mesh(dense, cfg.trunk_n_theta)  # сетка ствола без шипиков
         by_key = {sp.key: sp for sp in sel.pool.spines}
         local, placed = {}, {}
         for row in res.spines:
@@ -400,18 +400,18 @@ class BranchGenerator:
                 continue
             sp = by_key[row["spine_key"]]
             local[int(row["spine_index"])] = (sp.vertices, sp.faces)
-            placed[int(row["spine_index"])] = (placed_vertices(dense, sp, row["s"], row["theta"], row["delta_nm"]), sp.faces)
-        rows = M.spine_rows(res.spines, placement, float(trunk["length"]), sel.metrics)
-        trunk_values = M.trunk_metrics(trunk)
-        placement_values = M.placement_metrics(trunk, placement, rows, n_requested, p0["d_min_nm"])
+            placed[int(row["spine_index"])] = (placed_vertices(dense, sp, row["s"], row["theta"], row["delta_nm"]), sp.faces)  # шипик в глобальной СК
+        rows = M.spine_rows(res.spines, placement, float(trunk["length"]), sel.metrics)  # таблица шипиков
+        trunk_values = M.trunk_metrics(trunk)  # метрики ствола
+        placement_values = M.placement_metrics(trunk, placement, rows, n_requested, p0["d_min_nm"])  # метрики расстановки
         metrics = {"trunk": trunk_values, "placement": placement_values,
                    "branch_mesh": {k: res.branch.get(k) for k in M.BRANCH_MESH_INFO}, "spines": rows}
-        metrics["reference"] = M.reference_rows(b.reference.get("trunk_placement"), q, {**trunk_values, **placement_values})
+        metrics["reference"] = M.reference_rows(b.reference.get("trunk_placement"), q, {**trunk_values, **placement_values})  # сравнение с реальными ветвями
         if res.branch.get("status") != "ok":
             warnings.append(f"сетка ветви с замечаниями: {res.branch.get('reason')}")
         timings["metrics"] = time.perf_counter() - mark
         timings["total"] = time.perf_counter() - started
         library = {"source": sel.source, "requested_keys": sel.requested_keys, "used_key": sel.key, "fallback": sel.fallback,
                    "pool_size": len(sel.pool), "selection": "context" if sel.chooser.selector is not None else "uniform"}
-        return GenerationResult(canonical_request_id(b.bundle_id, q), b.bundle_id, q, trunk, placement, res, (tv, tf), local, placed,
+        return GenerationResult(canonical_request_id(b.bundle_id, q), b.bundle_id, q, trunk, placement, res, (tv, tf), local, placed,  # результат для страницы и архива
                                 library, metrics, warnings, {k: round(v, 3) for k, v in timings.items()})

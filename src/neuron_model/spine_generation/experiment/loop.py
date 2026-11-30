@@ -37,6 +37,7 @@ class LoopConfig:
     checkpoint_every: int = 1000
     tracked_metrics: Mapping[str, str] = field(default_factory=lambda: {"val_loss": "min"})
     keep_every: Optional[int] = None
+    validate_at_start: bool = False  # one validation at step 0 of a NEW run (the starting weights; logged as step 0)
 
     @classmethod
     def from_mapping(cls, values: Mapping[str, Any]) -> "LoopConfig":
@@ -93,6 +94,12 @@ def run_training(
     window_n = 0
     started = time.perf_counter()
     last_metrics: Dict[str, float] = {}
+    if validate_fn is not None and loop.validate_at_start and step == 0:
+        model.eval()
+        with torch.no_grad():
+            start_metrics = validate_fn(eval_model(), 0)
+        logger.log("val", 0, start_metrics)
+        print("  val @ step 0: " + ", ".join(f"{k}={v:.4g}" for k, v in start_metrics.items()), flush=True)
     model.train()
     print(f"training: step {step}/{loop.max_steps}, logging every {loop.log_every} steps", flush=True)
     while step < loop.max_steps:

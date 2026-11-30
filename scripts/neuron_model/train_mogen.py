@@ -44,11 +44,13 @@ from src.neuron_model.spine_generation.experiment.seed import seed_everything
 from src.neuron_model.spine_generation.experiment.training import count_parameters, get_device, make_lr_scheduler
 from src.neuron_model.spine_generation.models.spine_mogen.train import (
     build_model,
+    build_size_reference,
     make_loss_fn,
     make_optimizer,
     make_sample_fn,
     make_validate_fn,
     point_cloud_datasets,
+    size_reference_settings,
 )
 
 
@@ -171,16 +173,28 @@ def main() -> None:
     loader = make_loader(train_ds, batch_size=int(data_cfg["batch_size"]), shuffle=True, seed=int(cfg["seed"]), num_workers=int(data_cfg.get("num_workers", 0)), drop_last=True,
                          weights=weights)
     loop = LoopConfig.from_mapping({**train_cfg, "precision": cfg.get("precision")})
+    size_ref_cfg = size_reference_settings(cfg["flow"])  # flow.size_energy / flow.size_sample_monitor (2026-11-30)
+    size_reference = size_reference_val = None
+    if size_ref_cfg is not None:
+        size_reference = build_size_reference(train_ds, stats=size_ref_cfg["stats"], n_ref=size_ref_cfg["n_ref"], seed=int(cfg["seed"]),
+                                              out_path=run.root / "size_reference.npz")
+        if val_ds is not None and len(val_ds) >= 2:  # real validation clouds: is the size fitted to the training clouds only?
+            size_reference_val = build_size_reference(val_ds, stats=size_ref_cfg["stats"], n_ref=size_ref_cfg["n_ref"], seed=int(cfg["seed"]),
+                                                      out_path=run.root / "size_reference_val.npz")
+    n_points = int(data_cfg.get("subsample_points") or data_cfg["n_points"])
     result = run_training(
         run,
         loop,
         model,
         optimizer,
         loader,
-        make_loss_fn(cfg["flow"], device, encoder=encoder, condition_cfg=condition_cfg),
+        make_loss_fn(cfg["flow"], device, encoder=encoder, condition_cfg=condition_cfg, size_reference=size_reference,
+                     accumulation_steps=loop.accumulation_steps, n_points=n_points),
         device=device,
         scheduler=scheduler,
-        validate_fn=make_validate_fn(val_ds, cfg["flow"], device, batch_size=int(data_cfg["batch_size"]), seed=int(cfg["seed"]), max_batches=train_cfg.get("n_val_batches")),
+        validate_fn=make_validate_fn(val_ds, cfg["flow"], device, batch_size=int(data_cfg["batch_size"]), seed=int(cfg["seed"]), max_batches=train_cfg.get("n_val_batches"),
+                                     size_reference=size_reference, n_points=n_points,
+                                     size_reference_val=size_reference_val),
         sample_fn=make_sample_fn(run.samples, cfg["flow"], data_cfg, device, n_samples=int(train_cfg.get("n_samples", 4)), seed=int(cfg["seed"])),
         resume=bool(args.resume),
     )

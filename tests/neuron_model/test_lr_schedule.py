@@ -57,3 +57,28 @@ def test_schedule_added_on_resume_starts_at_the_current_step(tmp_path):
     run_training(open_run(run.root), loop(10), m, o, data, loss_fn, device=torch.device("cpu"), scheduler=sched, resume=True)
     expected = 1e-4 + (1e-3 - 1e-4) * 0.5 * (1 + math.cos(math.pi * 10 / 10))
     assert o.param_groups[0]["lr"] == pytest.approx(expected)  # 10 scheduler steps in total, not 5
+
+
+def test_validate_at_start_logs_the_starting_weights(tmp_path):
+    import json
+
+    from src.neuron_model.spine_generation.experiment.loop import LoopConfig, run_training
+    from src.neuron_model.spine_generation.experiment.run import create_run
+
+    data = [torch.randn(8, 4) for _ in range(4)]
+
+    def loss_fn(model, batch, step):
+        loss = model(batch).pow(2).mean()
+        return loss, {"loss": float(loss)}
+
+    steps = {}
+    for flag in (False, True):
+        run = create_run({"name": "t", "seed": 1}, experiment_id=f"v{int(flag)}", runs_root=tmp_path)
+        torch.manual_seed(0)
+        m = torch.nn.Linear(4, 1)
+        loop = LoopConfig.from_mapping({"max_steps": 2, "log_every": 1, "checkpoint_every": 2, "validate_every": 2, "sample_every": 1000,
+                                        "validate_at_start": flag})
+        run_training(run, loop, m, torch.optim.AdamW(m.parameters(), lr=1e-3), data, loss_fn, device=torch.device("cpu"),
+                     validate_fn=lambda model, step: {"val_w": float(model.weight.sum())})
+        steps[flag] = [json.loads(line)["step"] for line in (run.logs / "metrics_val.jsonl").read_text().splitlines()]
+    assert steps[False] == [2] and steps[True] == [0, 2]

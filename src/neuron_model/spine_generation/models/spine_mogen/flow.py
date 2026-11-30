@@ -123,6 +123,137 @@ def size_penalty_loss(model, x_1: torch.Tensor, *, n_sub: int = 2, t_min: float 
     return loss, {"size_gap_radial": float(gap[0].detach()), "size_gap_axial": float(gap[1].detach()), "size_penalty": float(loss.detach())}
 
 
+SIZE_STATS = ("radial", "axial", "radial_median")
+
+
+def size_stats(x: torch.Tensor, names=("radial", "axial"), eps: float = 1e-12) -> torch.Tensor:
+    """[B, N, 3] -> [B, len(names)] log sizes: ``radial`` = log rms distance from the spine axis (y through the centroid),
+    ``axial`` = log rms spread along y, ``radial_median`` = log median distance from the axis (robust to a few far points)."""
+    d = x - x.mean(dim=1, keepdim=True)
+    r2 = d[..., 0] ** 2 + d[..., 2] ** 2
+    out = []
+    for name in names:
+        if name == "radial":
+            out.append(0.5 * torch.log(r2.mean(dim=1) + eps))
+        elif name == "axial":
+            out.append(0.5 * torch.log((d[..., 1] ** 2).mean(dim=1) + eps))
+        elif name == "radial_median":
+            out.append(0.5 * torch.log(r2.median(dim=1).values + eps))
+        else:
+            raise ValueError(f"unknown size statistic {name!r}; known: {SIZE_STATS}")
+    return torch.stack(out, dim=1)
+
+
+def sample_with_grad(model, x_0: torch.Tensor, *, n_steps: int, schedule: str = "mogen_cosine", cond: Optional[torch.Tensor] = None,
+                     grad_steps: Optional[int] = None, checkpoint: bool = True) -> torch.Tensor:
+    """The sampler of ``sample_midpoint`` (same time grid, same midpoint rule, from pure noise at t = 0) WITH gradients.
+
+    ``grad_steps`` K: only the last K steps carry gradients, the earlier ones run under no_grad (truncated backpropagation,
+    DRaFT-K of Clark et al. 2023); None = all steps (full backpropagation through the sampler). ``checkpoint``: each step
+    is recomputed in the backward pass (torch.utils.checkpoint), so memory is one step's activations plus the states."""
+    timesteps = t_schedule(torch.linspace(0.0, 1.0, n_steps + 1, device=x_0.device, dtype=x_0.dtype), schedule)
+    b = x_0.shape[0]
+    first_grad = 0 if grad_steps is None else max(0, n_steps - int(grad_steps))
+
+    def call(y, tt):
+        return model(y, tt, cond) if cond is not None else model(y, tt)
+
+    def step(y, t0, dt):
+        v0 = call(y, t0.expand(b))
+        y_mid = y + v0 * dt / 2
+        return y + dt * call(y_mid, (t0 + dt / 2).expand(b))
+
+    x = x_0
+    for i in range(n_steps):
+        t0, t1 = timesteps[i], timesteps[i + 1]
+        dt = t1 - t0
+        if i < first_grad:
+            with torch.no_grad():
+                x = step(x, t0, dt)
+        elif checkpoint and torch.is_grad_enabled():
+            from torch.utils.checkpoint import checkpoint as ckpt
+
+            x = ckpt(step, x, t0, dt, use_reentrant=False)
+        else:
+            x = step(x, t0, dt)
+    return x
+
+
+def energy_distance_terms(gen: torch.Tensor, ref: torch.Tensor, eps: float = 1e-8):
+    """Unbiased estimate of the energy distance between the distributions of ``gen`` [n, d] (n >= 2) and ``ref`` [M, d]
+    without the ref-ref term (a constant for the gradient): 2 E|G - R| - E|G - G'| with the U-statistic over i != i'.
+    Its expectation over mini-batches is the population energy distance minus E|R - R'|, so the stochastic gradient is
+    unbiased (Szekely and Rizzo 2013); it is zero only when the two distributions coincide (not only their means)."""
+    n = gen.shape[0]
+    if n < 2:
+        raise ValueError("the energy distance needs at least 2 generated samples")
+    d_gr = torch.sqrt(((gen[:, None, :] - ref[None, :, :]) ** 2).sum(-1) + eps).mean()
+    d_gg = torch.sqrt(((gen[:, None, :] - gen[None, :, :]) ** 2).sum(-1) + eps)
+    d_gg = (d_gg.sum() - d_gg.diagonal().sum()) / (n * (n - 1))
+    return 2 * d_gr - d_gg
+
+
+class SizeReference:
+    """Log size statistics of real training clouds (model units): standardisation (mean, sd per statistic) and the
+    ref-ref term of the energy distance, so that the logged ``size_ed`` is ~0 for a generator with the real distribution."""
+
+    def __init__(self, stats: torch.Tensor, names, seed: int = 0, n_rr: int = 2048):
+        self.names = tuple(names)
+        self.raw = stats.double()
+        self.mean = self.raw.mean(dim=0)
+        self.std = self.raw.std(dim=0).clamp_min(1e-6)
+        self.z = (self.raw - self.mean) / self.std
+        g = torch.Generator().manual_seed(seed)
+        a = self.z[torch.randperm(len(self.z), generator=g)[:n_rr]]
+        d = torch.cdist(a, a)
+        self.rr = float((d.sum() - d.diagonal().sum()) / (len(a) * (len(a) - 1)))
+
+    def standardise(self, s: torch.Tensor) -> torch.Tensor:
+        return (s - self.mean.to(s)) / self.std.to(s)
+
+    def energy_distance(self, s: torch.Tensor) -> torch.Tensor:
+        """Energy distance (with the ref-ref term) of raw statistics ``s`` [n, d] against the reference."""
+        return energy_distance_terms(self.standardise(s), self.z.to(s)) - self.rr
+
+    def energy_distance_jackknife(self, s: torch.Tensor):
+        """Energy distance of ``s`` [n, d] and its jackknife standard error over the n generated samples (leave one out:
+        SE^2 = (n - 1) / n * sum (ED_(-i) - mean)^2; suits the U-statistic, unlike a bootstrap with duplicated samples)."""
+        s = s.detach().double()
+        n = s.shape[0]
+        full = float(self.energy_distance(s))
+        loo = torch.tensor([float(self.energy_distance(torch.cat([s[:i], s[i + 1:]]))) for i in range(n)], dtype=torch.float64)
+        se = float(torch.sqrt((n - 1) / n * ((loo - loo.mean()) ** 2).sum()))
+        return full, se
+
+
+def trajectory_size_loss(model, reference: SizeReference, *, n_gen: int, n_points: int, n_steps: int, schedule: str = "mogen_cosine",
+                         grad_steps: Optional[int] = None, checkpoint: bool = True, fp32: bool = True,
+                         cond: Optional[torch.Tensor] = None, device=None, generator: Optional[torch.Generator] = None):
+    """Size penalty on the SAMPLING trajectory (2026-11-30, replaces ``size_penalty_loss`` after chain AQ).
+
+    ``n_gen`` clouds of ``n_points`` points are sampled from pure noise by the sampler itself (``sample_with_grad``: the
+    same time grid and midpoint rule as generation), and the energy distance between the distribution of their log size
+    statistics and the real reference (``SizeReference``, standardised) is returned. Two differences from
+    ``size_penalty_loss``: (1) the penalty sees the states the sampler actually visits, not the true marginal x_t (in AQ
+    the gap from x_t was ~0 while sampling from noise stayed biased), (2) it matches the whole distribution, not the batch
+    mean (a mean penalty has collapsed solutions: AQ shrank p99 of the size to 0.4 of the real one). ``fp32``: the rollout
+    runs without autocast, as generation does. Returns (loss, info: size_ed and median log gaps per statistic)."""
+    import contextlib
+
+    device = torch.device(device) if device is not None else next(model.parameters()).device
+    draw_device = generator.device if generator is not None else device
+    x_0 = torch.randn((int(n_gen), int(n_points), 3), device=draw_device, dtype=torch.float32, generator=generator).to(device)
+    ctx = torch.autocast(device_type=device.type, enabled=False) if fp32 else contextlib.nullcontext()
+    with ctx:
+        end = sample_with_grad(model, x_0, n_steps=n_steps, schedule=schedule, cond=cond, grad_steps=grad_steps, checkpoint=checkpoint)
+        s = size_stats(end.float(), reference.names)
+    loss = reference.energy_distance(s)
+    gap = s.detach().median(dim=0).values - reference.raw.median(dim=0).values.to(s)
+    info = {"size_ed": float(loss.detach())}
+    info.update({f"size_gap_{name}": float(g) for name, g in zip(reference.names, gap)})
+    return loss, info
+
+
 @torch.no_grad()
 def sample_midpoint(
     model: Callable[..., torch.Tensor],
