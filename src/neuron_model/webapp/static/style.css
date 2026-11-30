@@ -40,6 +40,9 @@ h3 { font-size: 16px; margin: 0; }
 .layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 16px; padding: 8px 16px 16px; }
 .sidebar { position: sticky; top: 16px; align-self: start; }
 main { min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+/* the same 16px between tiles, viewers, tabs and the tab panel as between cards in a row */
+#result { display: flex; flex-direction: column; gap: 16px; }
+#result > .notice { margin: 0; }
 
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-card); padding: 16px; }
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
@@ -47,13 +50,37 @@ main { min-width: 0; display: flex; flex-direction: column; gap: 16px; }
 
 form label { display: block; margin: 0 0 10px; color: var(--ink-2); font-size: 13px; }
 form select, form input[type=number] {
-  display: block; width: 100%; margin-top: 4px; padding: 7px 9px; font: inherit; color: var(--ink);
+  display: block; width: 100%; margin-top: 4px; padding: 7px 9px; font: inherit; font-size: 15px; color: var(--ink);
   border: 1px solid var(--border); border-radius: var(--radius-ctl); background: var(--surface);
 }
+/* styled dropdowns (app.js enhanceSelect); the native select stays in the form, hidden */
+select.native-select { display: none !important; }
+.select { position: relative; margin-top: 4px; }
+.select-btn {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%;
+  padding: 7px 9px; font: inherit; font-size: 15px; color: var(--ink); text-align: left;
+  border: 1px solid var(--border); border-radius: var(--radius-ctl); background: var(--surface);
+}
+.select-btn:hover { border-color: var(--brand-pink); }
+.select-btn:focus-visible { outline: 2px solid var(--brand-pink); outline-offset: 1px; }
+.select-btn:disabled { color: var(--ink-muted); background: var(--surface-alt); cursor: default; }
+.select-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.select-chevron { display: flex; flex: none; color: var(--ink-muted); transition: transform .15s; }
+.select.open .select-btn { border-color: var(--brand-pink); }
+.select.open .select-chevron { transform: rotate(180deg); color: var(--s1); }
+.select-list {
+  position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; right: 0; margin: 0; padding: 4px;
+  list-style: none; max-height: 260px; overflow-y: auto; background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--radius-ctl); box-shadow: 0 8px 24px rgba(29, 29, 31, .12);
+}
+.select-list li { padding: 7px 9px; border-radius: 6px; cursor: pointer; color: var(--ink); font-size: 14px; }
+.select-list li.active { background: var(--tint-pink); }
+.select-list li[aria-selected="true"] { font-weight: 600; color: var(--s1); }
 label.check { display: flex; gap: 8px; align-items: center; color: var(--ink); font-size: 14px; }
 label.check.small { font-size: 13px; margin: 0; }
 .seed-row { display: flex; gap: 6px; margin-top: 4px; }
 .seed-row input { margin-top: 0 !important; }
+.seed-row button { flex: none; width: 40px; font-size: 18px; line-height: 1; color: var(--ink-2); }
 button { font: inherit; cursor: pointer; border-radius: var(--radius-ctl); }
 button.primary { width: 100%; padding: 10px; border: 0; background: var(--s1); color: #fff; font-weight: 600; }
 button.primary:disabled { opacity: .6; cursor: progress; }
@@ -109,6 +136,10 @@ table.spines tbody tr.dropped td { color: var(--ink-muted); }
 .downloads { display: flex; gap: 10px; flex-wrap: wrap; }
 a.button { display: inline-block; padding: 8px 12px; border-radius: var(--radius-ctl); border: 1px solid var(--border); color: var(--ink); text-decoration: none; }
 a.button:hover { background: var(--tint-pink); }
+a.button.with-icon { display: inline-flex; align-items: center; gap: 6px; }
+a.button.with-icon svg { flex: none; color: var(--s1); }
+.mesh-downloads { margin-top: 8px; }
+.mesh-downloads:empty { display: none; }
 a.button.main { background: var(--s1); color: #fff; border-color: var(--s1); font-weight: 600; }
 
 .page-foot { color: var(--ink-muted); font-size: 12px; padding: 16px; border-top: 1px solid var(--border); }

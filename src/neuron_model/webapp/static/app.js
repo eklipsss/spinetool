@@ -29,6 +29,14 @@ function label(field, value) {
   const l = state.options.labels[field] || {};
   return l[value] || value;
 }
+// download button with an icon (arrow down onto a bar)
+const DOWNLOAD_ICON = '<svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true"><path d="M7 1.5v7.5M3.8 5.8 7 9l3.2-3.2M2 12.5h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+function downloadLink(href, filename, text) {
+  const a = el("a", { class: "button small with-icon", href, download: filename });
+  a.innerHTML = DOWNLOAD_ICON;
+  a.append(el("span", { text }));
+  return a;
+}
 function showNotice(node, items) {
   node.innerHTML = "";
   if (!items || !items.length) { node.classList.add("hidden"); return; }
@@ -163,6 +171,7 @@ async function loadOptions() {
     sel.value = opt.defaults[field];
   }
   fillDependent(opt.defaults.compartment);
+  if (!dropdowns.length) form.querySelectorAll("select").forEach(enhanceSelect);
   const lim = opt.limits;
   form.elements.length_um.min = lim.min_length_nm / 1000; form.elements.length_um.max = lim.max_length_nm / 1000;
   form.elements.length_um.value = opt.defaults.length_nm / 1000;
@@ -172,10 +181,6 @@ async function loadOptions() {
   form.elements.is_terminal.checked = !!opt.defaults.is_terminal;
   form.elements.seed.max = lim.seed_max; form.elements.seed.value = opt.defaults.seed;
   $("#limits-hint").textContent = `Длина от ${fmt(lim.min_length_nm / 1000)} до ${fmt(lim.max_length_nm / 1000)} мкм; расстояние до сомы до ${fmt(lim.max_soma_distance_nm / 1000)} мкм; не больше ${lim.max_spines} шипиков на ветвь.`;
-  const b = opt.bundle;
-  $("#bundle-meta").innerHTML = "";
-  $("#bundle-meta").append(el("div", { text: `Набор моделей: ${b.bundle_id}` }), el("div", { text: `T0: ${b.t0_run} · P: ${b.p0_run} (${b.p0_bundle})` }),
-    el("div", { text: `шипики: ${Object.entries(opt.spine_library).map(([k, v]) => `${k} (${v.n_spines})`).join(", ")}` }));
   form.addEventListener("change", onFormChange);
   onFormChange();
   applyHashRequest();
@@ -190,23 +195,86 @@ function compartmentsFor(species, binary) {
   return all.filter((c) => binary === "inhibitory" || c !== "inhibitory_dendrite");
 }
 
-// compartment and detailed cell type depend on the species and the binary cell type
+// compartment depends on the species and the binary cell type (the detailed cell type is not offered on the page)
 function fillDependent(compartment) {
-  const form = $("#request-form"), opt = state.options;
+  const form = $("#request-form");
   const species = form.elements.species.value, binary = form.elements.cell_type_binary.value;
   const comp = form.elements.compartment, keepComp = compartment ?? comp.value;
   comp.innerHTML = "";
   compartmentsFor(species, binary).forEach((v) => comp.append(el("option", { value: v, text: label("compartment", v) })));
   comp.value = [...comp.options].some((o) => o.value === keepComp) ? keepComp : comp.options[0]?.value;
-  const sel = form.elements.cell_type, keep = sel.value;
-  sel.innerHTML = "";
-  sel.append(el("option", { value: "", text: "не задан (только тип клетки)" }));
-  ((opt.cell_types || {})[species] || []).filter((t) => t.cell_type_binary === binary).forEach((t) => {
-    const parts = [t.count_model ? null : "без своей модели числа шипиков", t.spine_library ? null : "без своей библиотеки шипиков"].filter(Boolean);
-    sel.append(el("option", { value: t.value, text: label("cell_type", t.value) + (parts.length ? ` — ${parts.join(", ")}` : "") }));
-  });
-  sel.value = [...sel.options].some((o) => o.value === keep) ? keep : "";
 }
+
+// ---------------------------------------------------------------- styled dropdowns
+// The native <select> stays in the form as the source of truth (hidden); a button + listbox draws it in the page style.
+const dropdowns = [];
+function enhanceSelect(sel) {
+  const wrap = el("div", { class: "select" });
+  const btn = el("button", { type: "button", class: "select-btn", "aria-haspopup": "listbox", "aria-expanded": "false" });
+  const text = el("span", { class: "select-text" });
+  const chevron = el("span", { class: "select-chevron", "aria-hidden": "true" });
+  chevron.innerHTML = '<svg viewBox="0 0 12 8" width="12" height="8"><path d="M1 1.5 6 6.5 11 1.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  btn.append(text, chevron);
+  const list = el("ul", { class: "select-list hidden", role: "listbox", tabindex: "-1" });
+  sel.classList.add("native-select");
+  sel.before(wrap);
+  wrap.append(btn, list, sel);
+  let active = -1;
+
+  const items = () => [...list.children];
+  function sync() {
+    const o = sel.options[sel.selectedIndex];
+    text.textContent = o ? o.textContent : "";
+    btn.disabled = sel.disabled || sel.options.length === 0;
+  }
+  function setActive(k) {
+    const li = items();
+    if (!li.length) return;
+    active = Math.max(0, Math.min(li.length - 1, k));
+    li.forEach((x, i) => x.classList.toggle("active", i === active));
+    li[active].scrollIntoView({ block: "nearest" });
+  }
+  function open() {
+    dropdowns.forEach((d) => d !== api && d.close());
+    list.innerHTML = "";
+    [...sel.options].forEach((o, i) => {
+      const li = el("li", { role: "option", "aria-selected": String(i === sel.selectedIndex), text: o.textContent });
+      li.addEventListener("mousedown", (ev) => ev.preventDefault());
+      li.addEventListener("mousemove", () => setActive(i));
+      li.addEventListener("click", (ev) => { ev.preventDefault(); choose(i); });
+      list.append(li);
+    });
+    list.classList.remove("hidden"); wrap.classList.add("open"); btn.setAttribute("aria-expanded", "true");
+    setActive(sel.selectedIndex);
+  }
+  function close() {
+    list.classList.add("hidden"); wrap.classList.remove("open"); btn.setAttribute("aria-expanded", "false");
+  }
+  function choose(i) {
+    close(); btn.focus();
+    if (i === sel.selectedIndex) return;
+    sel.selectedIndex = i; sync();
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  const isOpen = () => !list.classList.contains("hidden");
+  btn.addEventListener("click", (ev) => { ev.preventDefault(); isOpen() ? close() : open(); });
+  btn.addEventListener("keydown", (ev) => {
+    if (!isOpen()) {
+      if (["ArrowDown", "ArrowUp", "Enter", " "].includes(ev.key)) { ev.preventDefault(); open(); }
+      return;
+    }
+    if (ev.key === "ArrowDown") { ev.preventDefault(); setActive(active + 1); }
+    else if (ev.key === "ArrowUp") { ev.preventDefault(); setActive(active - 1); }
+    else if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); if (active >= 0) choose(active); }
+    else if (ev.key === "Escape" || ev.key === "Tab") close();
+  });
+  document.addEventListener("click", (ev) => { if (!wrap.contains(ev.target)) close(); });
+  const api = { sync, close };
+  dropdowns.push(api);
+  sync();
+  return api;
+}
+const syncSelects = () => dropdowns.forEach((d) => d.sync());
 
 function onFormChange(ev) {
   const form = $("#request-form");
@@ -216,13 +284,14 @@ function onFormChange(ev) {
   const groups = state.options.trained_groups || [];
   showNotice($("#form-warnings"), groups.length && !groups.includes(g)
     ? ["Такого сочетания условий не было среди отдельных групп при обучении модели ствола: будут использованы общие параметры."] : []);
+  syncSelects();
 }
 
 function readRequest() {
   const f = $("#request-form").elements;
   return {
     species: f.species.value, cell_type_binary: f.cell_type_binary.value, compartment: f.compartment.value,
-    cell_type: f.cell_type.value || null,
+    cell_type: null,
     length_nm: Math.round(parseFloat(f.length_um.value) * 1000),
     soma_distance_start_nm: f.soma_unknown.checked || f.soma_um.value === "" ? null : Math.round(parseFloat(f.soma_um.value) * 1000),
     is_terminal: f.is_terminal.checked, seed: parseInt(f.seed.value, 10),
@@ -237,8 +306,6 @@ function applyHashRequest() {
     const f = $("#request-form").elements;
     for (const k of ["species", "cell_type_binary"]) if (q[k]) f[k].value = q[k];
     fillDependent(q.compartment);
-    const ct = q.cell_type ?? q.spine_cell_type; // older links: spine_cell_type
-    if (ct) f.cell_type.value = ct;
     if (q.length_nm) f.length_um.value = q.length_nm / 1000;
     f.soma_unknown.checked = q.soma_distance_start_nm === null;
     if (q.soma_distance_start_nm !== null && q.soma_distance_start_nm !== undefined) f.soma_um.value = q.soma_distance_start_nm / 1000;
@@ -283,8 +350,6 @@ async function showResult(data) {
     { label: "Медианный радиус", value: `${fmt(rowOf(t, "radius_median_nm").display, 3)} мкм`, note: `сужение ${fmt(rowOf(t, "taper_ratio").display)}` },
     { label: "Шипиков на сетке", value: fmt(rowOf(p, "n_placed").value), note: `по модели P: ${fmt(rowOf(p, "n_requested").value)}`, accent: "green" },
     { label: "Плотность", value: `${fmt(rowOf(p, "density_placed_per_um").display, 3)} мкм⁻¹`, note: "поставленных шипиков", accent: "green" },
-    { label: "Библиотека шипиков", value: data.library.used_key, note: data.library.fallback ? `запрошена ${data.library.requested_keys[0]}` : `${data.library.pool_size} шипиков` },
-    { label: "Сетка", value: data.status === "ok" ? "замкнута" : "с замечаниями", note: `${fmt(data.timings_s.total, 2)} с на генерацию` },
   ];
   const tilesNode = $("#tiles"); tilesNode.innerHTML = "";
   tiles.forEach((x) => tilesNode.append(el("div", { class: "tile" + (x.accent === "green" ? " green" : "") }, [el("div", { class: "label", text: x.label }), el("div", { class: "value", text: x.value }), el("div", { class: "note", text: x.note })])));
@@ -343,6 +408,9 @@ async function loadBranch(data) {
   const off = await fetchOFF(`/api/results/${data.id}/branch.off`);
   state.center = bboxCenter(off);
   state.branch.setMesh(geometryFrom(off, state.center), COLORS.branch);
+  const dl = $("#branch-downloads"); dl.innerHTML = "";
+  dl.append(downloadLink(`/api/results/${data.id}/branch.off`, "branch.off", "Сетка ветви, off"),
+    downloadLink(`/api/results/${data.id}/trunk.off`, "trunk.off", "Сетка ствола без шипиков, off"));
   state.anchors = data.spines.filter((s) => s.status === "placed" && s.anchor_nm).map((s) => s.anchor_nm.map((v, d) => (v - state.center[d]) / 1000));
   drawAnchors();
 }
@@ -375,10 +443,10 @@ async function selectSpine(index) {
   state.branch.focus(s.anchor_nm.map((v, d) => (v - state.center[d]) / 1000), 5);
   if (!state.spine) state.spine = createViewer($("#spine-viewer"));
   state.spine.setMesh(geometryFrom(loc, [0, 0, 0]), COLORS.local);
-  $("#spine-title").textContent = `Шипик ${index} · ${s.library_key} #${s.spine_id}`;
+  $("#spine-title").textContent = `Шипик ${index}`;
   const dl = $("#spine-downloads"); dl.innerHTML = "";
-  dl.append(el("a", { class: "button small", href: `/api/results/${data.id}/spines/${index}.off?frame=local`, download: `spine_${index}_local.off`, text: "OFF, локальная" }),
-    el("a", { class: "button small", href: `/api/results/${data.id}/spines/${index}.off?frame=global`, download: `spine_${index}_global.off`, text: "OFF, на ветви" }));
+  dl.append(downloadLink(`/api/results/${data.id}/spines/${index}.off?frame=local`, `spine_${index}_local.off`, "Сетка шипика в локальной СК, off"),
+    downloadLink(`/api/results/${data.id}/spines/${index}.off?frame=global`, `spine_${index}_global.off`, "Сетка шипика в глобальной СК, off"));
 }
 
 function comparePlots(data) {
@@ -428,4 +496,4 @@ $("#request-form").addEventListener("submit", generate);
 $("#random-seed").addEventListener("click", () => { $("#request-form").elements.seed.value = Math.floor(Math.random() * 1e6); });
 $("#show-anchors").addEventListener("change", drawAnchors);
 $("#reset-view").addEventListener("click", () => { state.branch?.reset(); state.branch?.overlay(null); });
-loadOptions().catch((e) => { $("#bundle-meta").textContent = `не удалось загрузить параметры: ${e.message}`; });
+loadOptions().catch((e) => { showNotice($("#form-errors"), [`не удалось загрузить параметры: ${e.message}`]); });

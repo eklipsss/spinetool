@@ -30,7 +30,7 @@ from typing import Any, Dict, Optional, Tuple
 
 from . import export
 from .bundle import ModelBundle
-from .engine import BranchGenerator, GenerationError, GenerationResult, RequestError, canonical_request_id
+from .engine import BranchGenerator, GenerationError, LiveSpineSource, GenerationResult, RequestError, canonical_request_id
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 LABELS_RU = {
@@ -101,13 +101,17 @@ def options_document(bundle: ModelBundle) -> Dict[str, Any]:
     }
 
 
-def create_app(bundle_path: Path, *, cache_size: int = 64, cache_dir: Optional[Path] = None, max_concurrent: int = 2, queue_timeout_s: float = 60.0):
+def create_app(bundle_path: Path, *, cache_size: int = 64, cache_dir: Optional[Path] = None, max_concurrent: int = 2, queue_timeout_s: float = 60.0,
+               live_spines: Optional[Dict[str, Any]] = None):
+    """``live_spines``: None = spines from the bundle library (default); a dict of ``LiveSpineSource`` arguments
+    (``mogen_run``, ``checkpoint``, ``n_spines``, ``guidance``...) = spines generated per request by the conditional MoGen."""
     from fastapi import Body, FastAPI, HTTPException, Query
     from fastapi.responses import FileResponse, JSONResponse, Response
     from fastapi.staticfiles import StaticFiles
 
     bundle = ModelBundle.load(Path(bundle_path))
-    generator = BranchGenerator(bundle)
+    spine_source = LiveSpineSource(bundle, **live_spines) if live_spines else None
+    generator = BranchGenerator(bundle, spine_source=spine_source)
     store = ResultStore(generator, cache_size, cache_dir)
     slots = threading.BoundedSemaphore(max(1, int(max_concurrent)))
     app = FastAPI(title="Генератор ветвей дендрита с шипиками", version=str(bundle.bundle_id))

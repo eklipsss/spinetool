@@ -350,3 +350,45 @@ def test_result_store_evicts_and_regenerates_from_disk(generator, tmp_path):
     again, _ = store.get(a.result_id)  # regenerated from the request on disk
     assert np.array_equal(again.branch_mesh[0], a.branch_mesh[0])
     assert store.get("ffffffffffffffff") is None and store.get("../etc") is None
+
+
+def test_live_spine_source_feeds_the_assembly(bundle_dir, monkeypatch):
+    """LiveSpineSource with the MoGen sampling and the Poisson reconstruction replaced by fakes (no model, no pymeshlab):
+    the request condition reaches the encoder, the request seed drives the sampling, the pool goes through the library
+    acceptance and the branch is assembled from the live spines."""
+    from src.neuron_model.spine_generation.models.spine_mogen import infer
+    from src.neuron_model.webapp.engine import LiveSpineSource
+
+    calls = {}
+
+    class FakeEncoder:
+        def encode(self, condition):
+            calls["condition"] = dict(condition)
+            return np.zeros(4, dtype=np.float32)
+
+    def fake_clouds(model, *, n_samples, seed, cond, guidance, **_):
+        calls.setdefault("seeds", []).append(seed)
+        calls["guidance"] = guidance
+        return np.zeros((n_samples, 8, 3))
+
+    shapes = [_spine(60, 600, 200), _spine(70, 500, 180)]
+
+    def fake_mesh(cloud, **_):
+        calls["n_mesh"] = calls.get("n_mesh", 0) + 1
+        return {"mesh_postprocessed": shapes[calls["n_mesh"] % 2]}
+
+    monkeypatch.setattr(infer, "generate_point_clouds", fake_clouds)
+    monkeypatch.setattr(infer, "pointcloud_to_mesh", fake_mesh)
+    bundle = ModelBundle.load(bundle_dir)
+    source = LiveSpineSource(bundle, "unused", n_spines=4, guidance=1.5, compute_morphometrics=False)
+    source._loaded = {"model": None, "device": "cpu", "flow": {"inference_steps": 2}, "data": {"n_points": 8, "coord_scale": 1.0},
+                      "encoder": FakeEncoder(), "poisson": None, "k_normal": 8, "postprocess": {}, "checkpoint_id": "fake"}
+    gen = BranchGenerator(bundle, spine_source=source)
+    res = gen.generate(REQUEST)
+    assert calls["condition"] == {"species": "mouse", "cell_type_binary": "excitatory"}
+    assert calls["guidance"] == 1.5 and calls["n_mesh"] == 4
+    assert res.library["source"] == "live" and res.library["used_key"] == "live/mouse/excitatory" and res.library["pool_size"] == 4
+    assert res.assembly.vertices is not None
+    gen.generate(REQUEST)
+    gen.generate({**REQUEST, "seed": 4})
+    assert calls["seeds"][0] == calls["seeds"][1] != calls["seeds"][2]

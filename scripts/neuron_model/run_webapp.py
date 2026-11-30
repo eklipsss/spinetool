@@ -34,7 +34,18 @@ def main() -> None:
     parser.add_argument("--cache-size", type=int, default=64, help="results kept in memory")
     parser.add_argument("--cache-dir", type=Path, default=None, help="requests of the results on disk (regeneration after eviction)")
     parser.add_argument("--max-concurrent", type=int, default=2, help="generations running at once")
+    parser.add_argument("--spine-source", choices=["library", "live"], default="library",
+                        help="library: pre-generated spines of the bundle (default, CPU); live: conditional MoGen per request (GPU + pymeshlab)")
+    parser.add_argument("--mogen-run", type=Path, default=None, help="conditional MoGen training run (--spine-source live)")
+    parser.add_argument("--mogen-checkpoint", default="latest")
+    parser.add_argument("--live-n-spines", type=int, default=48, help="spines generated per request (the assembly pool)")
+    parser.add_argument("--live-guidance", type=float, default=1.25, help="classifier-free guidance weight")
     args = parser.parse_args()
+    live = None
+    if args.spine_source == "live":
+        if args.mogen_run is None:
+            parser.error("--spine-source live needs --mogen-run")
+        live = {"mogen_run": args.mogen_run, "checkpoint": args.mogen_checkpoint, "n_spines": args.live_n_spines, "guidance": args.live_guidance}
     try:
         import uvicorn
     except ImportError:
@@ -42,8 +53,9 @@ def main() -> None:
 
     from src.neuron_model.webapp.server import create_app
 
-    app = create_app(args.bundle, cache_size=args.cache_size, cache_dir=args.cache_dir, max_concurrent=args.max_concurrent)
-    print(f"[webapp] bundle {args.bundle} -> http://{args.host}:{args.port}/", flush=True)
+    app = create_app(args.bundle, cache_size=args.cache_size, cache_dir=args.cache_dir, max_concurrent=args.max_concurrent,
+                     live_spines=live, queue_timeout_s=600.0 if live else 60.0)
+    print(f"[webapp] bundle {args.bundle}; spines: {'live MoGen ' + str(args.mogen_run) if live else 'library'} -> http://{args.host}:{args.port}/", flush=True)
     uvicorn.run(app, host=args.host, port=args.port, workers=1)
 
 

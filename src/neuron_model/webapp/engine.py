@@ -109,21 +109,99 @@ class LibrarySpineSource:
 
 
 class LiveSpineSource:
-    """Extension point (not implemented): spines generated on request by a conditional generator on a GPU.
+    """Spines generated on request by the conditional MoGen (``run_webapp.py --spine-source live --mogen-run <run>``).
 
-    The intended implementation keeps a loaded conditional MoGen (``spine_generation/models/spine_mogen``, condition from
-    ``spine_generation/conditioning.py``: species, cell type, compartment), samples ``n`` point clouds for the request's
-    condition with a seed derived from the request seed, reconstructs meshes (normals -> Screened Poisson, the same
-    calibrated backend as ``generate_mogen.py``), and returns them as a ``SpinePool`` (``SpinePool.from_meshes``) with
-    morphometrics from ``spine_morphometrics.compute_scalar_metrics``. Generation of a few hundred spines takes minutes on
-    a GPU, so a public deployment would queue such requests instead of answering them synchronously.
+    The same chain as the library, only per request instead of in advance:
+
+    1. condition vector of the request (``ConditionEncoder`` of the run: species, binary and detailed cell type);
+    2. ``generate_point_clouds``: Flow Matching ODE from noise, classifier-free guidance, seed derived from the request
+       seed (same request -> same spines);
+    3. ``pointcloud_to_mesh``: normals -> Screened Poisson with the frozen calibration of the run (d8_pw8) -> postprocessing;
+    4. ``build_spine_library``: the acceptance rules and the morphometrics of the library build, so a live pool and a
+       library pool are interchangeable for the assembly and the page.
+
+    NOT used by default: Screened Poisson needs ``pymeshlab`` (fails on the mac environment, OMP #15), and a pool of
+    ``n_spines`` costs ~20-60 s on the Windows GPU (sampling 100 ODE steps + reconstruction + CGAL morphometrics), so a
+    public deployment would queue such requests. Not yet run end to end on a real model (written 2026-11-30).
     """
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        raise NotImplementedError("live spine generation is not implemented: use LibrarySpineSource (pre-generated spines)")
+    def __init__(self, bundle: ModelBundle, mogen_run: Any, *, checkpoint: str = "latest", n_spines: int = 48,
+                 guidance: float = 1.25, n_steps: Optional[int] = None, batch_size: int = 8, device: str = "auto",
+                 condition_blocks: Tuple[str, ...] = ("species", "cell_type_binary", "cell_type"), compute_morphometrics: bool = True) -> None:
+        from pathlib import Path
 
-    def select(self, request: Mapping[str, Any]) -> SpineSelection:  # pragma: no cover - stub
-        raise NotImplementedError
+        self.bundle = bundle
+        self.run_dir = Path(mogen_run)
+        self.checkpoint, self.n_spines, self.guidance = checkpoint, int(n_spines), float(guidance)
+        self.n_steps, self.batch_size, self.device_pref = n_steps, int(batch_size), device
+        self.condition_blocks = tuple(condition_blocks)
+        self.compute_morphometrics = bool(compute_morphometrics)
+        self._loaded: Optional[Dict[str, Any]] = None  # model, encoder, configs: loaded on the first request
+
+    def _load(self) -> Dict[str, Any]:
+        """Trained conditional MoGen of the run (EMA weights), its condition encoder and the reconstruction settings."""
+        if self._loaded is None:
+            from ..spine_generation.conditioning import ConditionEncoder
+            from ..spine_generation.experiment.checkpoint import CheckpointManager
+            from ..spine_generation.experiment.config import load_config, resolve_path
+            from ..spine_generation.experiment.run import open_run
+            from ..spine_generation.experiment.training import get_device
+            from ..spine_generation.models.spine_mogen.pointinfinity import PointInfinity, PointInfinityConfig
+            from ..spine_generation.reconstruction.screened_poisson import PoissonParams
+
+            run = open_run(self.run_dir)
+            cfg = run.load_config()
+            model = PointInfinity(PointInfinityConfig(**json.loads((run.root / "model_config.json").read_text())))
+            payload = CheckpointManager(run.checkpoints).load(self.checkpoint, restore_rng=False)
+            state = payload["state"]
+            model.load_state_dict(state["ema"]["model"] if "ema" in state else state["model"])
+            device = get_device(self.device_pref)
+            model.to(device).eval()
+            rec_cfg = load_config(resolve_path(cfg["reconstruction"]["poisson_config"]))
+            self._loaded = {
+                "model": model, "device": device, "flow": cfg["flow"], "data": cfg["data"],
+                "encoder": ConditionEncoder.load(run.root / "condition_encoder.json"),
+                "poisson": PoissonParams.from_mapping(rec_cfg["poisson"]), "k_normal": int(rec_cfg["normals"]["k_normal"]),
+                "postprocess": rec_cfg["postprocess"], "checkpoint_id": f"{run.experiment_id}:{self.checkpoint}:step{payload['step']}",
+            }
+        return self._loaded
+
+    def select(self, request: Mapping[str, Any]) -> SpineSelection:
+        import tempfile
+        from pathlib import Path
+
+        from ..spine_generation.experiment.artifacts import write_mesh_off
+        from ..spine_generation.models.spine_mogen.infer import generate_point_clouds, pointcloud_to_mesh
+        from .bundle import build_spine_library
+
+        m = self._load()
+        condition = {b: request.get(b) for b in self.condition_blocks if request.get(b) not in (None, UNKNOWN)}
+        cond_vec = m["encoder"].encode(condition)
+        key = "live/" + "/".join(str(condition[b]) for b in self.condition_blocks if b in condition)
+        # seed of the spines: a stream of the request seed separate from the four streams of BranchGenerator.generate
+        seed = int(np.random.SeedSequence([int(request.get("seed", 0)), 5]).generate_state(1)[0] % (2**31 - 1))
+        clouds = generate_point_clouds(
+            m["model"], n_samples=self.n_spines, n_points=int(m["data"]["n_points"]), coord_scale=float(m["data"]["coord_scale"]),
+            n_steps=int(self.n_steps or m["flow"]["inference_steps"]), schedule=m["flow"].get("inference_schedule", "mogen_cosine"),
+            seed=seed, device=m["device"], batch_size=self.batch_size, cond=cond_vec, guidance=self.guidance)
+        with tempfile.TemporaryDirectory(prefix="webapp_live_") as tmp:
+            files = []
+            for i, cloud in enumerate(clouds):
+                rec = pointcloud_to_mesh(cloud, k_normal=m["k_normal"], poisson=m["poisson"], postprocess_cfg=m["postprocess"],
+                                         check_self_intersections=False)
+                if rec["mesh_postprocessed"] is not None:
+                    path = Path(tmp) / f"spine_{i:04d}.off"
+                    write_mesh_off(path, rec["mesh_postprocessed"])
+                    files.append(path)
+            lib, rejected = build_spine_library(key, files, Path(tmp), compute_morphometrics=self.compute_morphometrics)
+        if not len(lib):
+            raise GenerationError(f"живая генерация: ни одна из {self.n_spines} сеток шипиков не прошла проверки ({rejected[:3]})")
+        pool = lib.pool(self.bundle.assembly.base_band_nm)
+        selector = self.bundle.context_selector
+        if selector is not None and not np.isfinite([sp.base_radius_nm for sp in pool.spines]).any():
+            selector = None
+        metrics = {sp.key: lib.spine_metrics(i) for i, sp in enumerate(pool.spines)}
+        return SpineSelection(pool, SpineChooser(pool, selector), "live", key, [key], metrics)
 
 
 # ---------------------------------------------------------------------------
@@ -186,6 +264,10 @@ def placed_vertices(dense_trunk, spine, s: float, theta: float, delta_nm: float)
 class BranchGenerator:
     def __init__(self, bundle: ModelBundle, spine_source: Optional[SpineSource] = None) -> None:
         self.bundle = bundle
+        # Spine shapes (module S). Default: the pre-generated library of the bundle (CPU, ~0.2 s per branch).
+        # Live generation by the conditional MoGen of a training run (GPU + pymeshlab, ~20-60 s per branch):
+        #     BranchGenerator(bundle, spine_source=LiveSpineSource(bundle, "runs/training/neuron-model/<mogen run>"))
+        # or from the command line: run_webapp.py --spine-source live --mogen-run <run>.
         self.spine_source = spine_source or LibrarySpineSource(bundle)
 
     # ---- request ------------------------------------------------------------------------------------------------------
