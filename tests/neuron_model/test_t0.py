@@ -530,3 +530,20 @@ def test_simulation_corrected_bending_fit_matches_the_generated_variograms():
     e_fixed = fixed.info["variogram_generated"]["relative_rms_error_fitted_lags"]
     assert e_fixed < 0.7 * e_plain and e_fixed < 0.08
     assert len(fixed.info["correction_history"]) == 4 and fixed.amplitude_within_neuron and fixed.info["amplitude_within_neuron"]
+
+
+@pytest.mark.parametrize("direction,mean", [("multiscale", "parabola_mix"), ("tilt", "parabola"), ("kappa", "parabola_mix_neuron")])
+def test_fit_and_sample_when_no_group_reaches_min_group(tmp_path, direction, mean):
+    """Small datasets (H01 or LabID alone): no group reaches ``min_group`` -> pooled parameters only, no IndexError
+    (the group-offset tensor was empty, fixed in aa33a3d; CLAUDE.md listed the bug as open until 2026-12-01)."""
+    rng = np.random.default_rng(5)
+    branches, enc = _simulate(rng, 60, groups=(("mouse", "excitatory", "apical"), ("mouse", "inhibitory", "inhibitory_dendrite")))
+    if mean == "parabola_mix_neuron":
+        for i, b in enumerate(branches):
+            b.neuron = f"n{i % 6}"
+    model = T0Model(mean, direction=direction).fit(branches, encoder=enc, max_iter=20, min_group=10_000)
+    reqs = [{"species": "mouse", "cell_type_binary": "excitatory", "compartment": "apical", "length_nm": 20000.0}] * 3
+    raws = model.sample(reqs, np.random.default_rng(0))
+    assert len(raws) == 3 and all(np.isfinite(r["kappa1"]).all() and np.isfinite(r["log_radius"]).all() for r in raws)
+    model.save(tmp_path / "t0.json")
+    assert len(T0Model.load(tmp_path / "t0.json").sample(reqs[:1], np.random.default_rng(0))) == 1

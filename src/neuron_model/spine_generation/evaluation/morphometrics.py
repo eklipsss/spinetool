@@ -79,31 +79,95 @@ def real_morphometrics(index: SpineIndex, *, table: Optional[Path] = None, threa
     return frame
 
 
+def _generated_row(task) -> Dict[str, Any]:
+    """One generated sample -> its row (top level: picklable for worker processes)."""
+    sample_id, mesh, attachment_finder, compute_chords = task
+    if isinstance(mesh, tuple):  # (vertices, faces) sent to a worker: a fresh mesh (see generated_morphometrics)
+        import trimesh
+
+        mesh = trimesh.Trimesh(vertices=mesh[0], faces=mesh[1], process=False)
+    row = {"sample_id": sample_id, "mesh_present": mesh is not None, "attachment_found": False, "attachment_method": None}
+    row.update({m: np.nan for m in ALL_METRICS})
+    if mesh is not None:
+        region = attachment_finder(mesh) if attachment_finder is not None else None
+        row["attachment_found"] = region is not None
+        row["attachment_method"] = None if region is None else region.method
+        row.update({k: (np.nan if v is None else v) for k, v in compute_scalar_metrics(mesh, region).items()})
+        row["OldChordDistribution"] = compute_chord_distribution(mesh, region) if compute_chords else None
+    return row
+
+
 def generated_morphometrics(
     meshes: Sequence[Optional[Any]],
     *,
     attachment_finder: Optional[AttachmentFinder] = None,
     compute_chords: bool = True,
     sample_ids: Optional[Sequence[Any]] = None,
+    workers: int = 1,
 ) -> pd.DataFrame:
     """One row per generated sample; ``mesh=None`` (no surface extracted) -> all metrics NaN.
 
     ``attachment_found`` records whether the finder returned a region, so a model whose
     meshes often lack a recognisable base is visible in the table (not silently dropped).
+    ``workers`` > 1: samples in worker processes (each mesh builds a CGAL polyhedron in its own subprocess, ~1-5 s per
+    mesh; serially this was most of the 13.5 h of the evaluation in chain AQ). The rows are the same as with 1 worker
+    (except OldChordDistribution, random in the reference implementation).
     """
-    rows = []
     ids = list(sample_ids) if sample_ids is not None else list(range(len(meshes)))
-    for sample_id, mesh in zip(ids, meshes):
-        row = {"sample_id": sample_id, "mesh_present": mesh is not None, "attachment_found": False, "attachment_method": None}
-        row.update({m: np.nan for m in ALL_METRICS})
-        if mesh is not None:
-            region = attachment_finder(mesh) if attachment_finder is not None else None
-            row["attachment_found"] = region is not None
-            row["attachment_method"] = None if region is None else region.method
-            row.update({k: (np.nan if v is None else v) for k, v in compute_scalar_metrics(mesh, region).items()})
-            row["OldChordDistribution"] = compute_chord_distribution(mesh, region) if compute_chords else None
-        rows.append(row)
+    tasks = [(sample_id, mesh, attachment_finder, compute_chords) for sample_id, mesh in zip(ids, meshes)]
+    if workers <= 1 or len(tasks) < 2:
+        rows = [_generated_row(t) for t in tasks]
+    else:
+        from concurrent.futures import ProcessPoolExecutor
+
+        # meshes travel as (vertices, faces) and are rebuilt in the worker: a PICKLED trimesh loses its ray index (the
+        # +y axis ray finds no face, and DownFacingCapFinder silently falls back to the lowest face - checked 2026-12-01)
+        tasks = [(i, None if m is None else (np.asarray(m.vertices), np.asarray(m.faces)), f, c) for i, m, f, c in tasks]
+        with ProcessPoolExecutor(max_workers=min(int(workers), len(tasks))) as pool:
+            rows = list(pool.map(_generated_row, tasks, chunksize=max(1, len(tasks) // (4 * int(workers)))))
     return pd.DataFrame(rows)
+
+
+MORPH_CACHE_VERSION = 1  # bump when the metric code or the row layout changes
+
+
+def _mesh_fingerprint(seed_dir: Path, mesh_kind: str) -> list:
+    out = []
+    for sample_dir in sorted(Path(seed_dir).glob("sample_*")):
+        f = sample_dir / f"generated_mesh_{mesh_kind}.off"
+        st = f.stat() if f.exists() else None
+        out.append([sample_dir.name, None if st is None else st.st_size, None if st is None else st.st_mtime_ns])
+    return out
+
+
+def cached_generated_morphometrics(seed_dir: Path, mesh_kind: str, meshes, ids, *, attachment_finder=None, compute_chords: bool = True,
+                                   workers: int = 1, use_cache: bool = True) -> pd.DataFrame:
+    """``generated_morphometrics`` of one generated set, cached next to it (``<seed_dir>/morphometrics_<kind>.cache.parquet``
+    + ``.json``). The cache is used only if the mesh files (name, size, modification time), the finder settings, the chord
+    flag and ``MORPH_CACHE_VERSION`` are the same; otherwise the table is recomputed and the cache rewritten. Sets that
+    appear in many evaluations (A, real_poisson) are measured once. OldChordDistribution is the snapshot of that run."""
+    seed_dir = Path(seed_dir)
+    table_path = seed_dir / f"morphometrics_{mesh_kind}.cache.parquet"
+    meta_path = seed_dir / f"morphometrics_{mesh_kind}.cache.json"
+    key = {"version": MORPH_CACHE_VERSION, "finder": repr(attachment_finder), "chords": bool(compute_chords),
+           "meshes": _mesh_fingerprint(seed_dir, mesh_kind)}
+    if use_cache and table_path.exists() and meta_path.exists():
+        try:
+            if json.loads(meta_path.read_text(encoding="utf-8")) == key:
+                table = pd.read_parquet(table_path)
+                if list(table["sample_id"].astype(str)) == [str(i) for i in ids]:
+                    print(f"  morphometrics from cache: {table_path}", flush=True)
+                    return table
+        except Exception as exc:  # a broken cache is recomputed, never trusted
+            print(f"  morphometrics cache unreadable ({exc}); recomputing", flush=True)
+    table = generated_morphometrics(meshes, attachment_finder=attachment_finder, compute_chords=compute_chords, sample_ids=ids, workers=workers)
+    if use_cache:
+        try:
+            table.to_parquet(table_path, index=False)
+            meta_path.write_text(json.dumps(key), encoding="utf-8")
+        except Exception as exc:  # read-only set: evaluate without caching
+            print(f"  morphometrics cache not written ({exc})", flush=True)
+    return table
 
 
 def generated_set_metrics(folder: Path, mesh_kind: str = "postprocessed", *, attachment_finder: Optional[AttachmentFinder] = None) -> pd.DataFrame:

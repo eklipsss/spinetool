@@ -18,6 +18,7 @@ Chamfer-DCR memorization against the FULL train split (local cloud cache).
 from __future__ import annotations
 
 import argparse
+import time
 import sys
 from pathlib import Path
 
@@ -44,7 +45,7 @@ from src.neuron_model.spine_generation.evaluation.inputs import (
     load_real_clouds,
     open_cloud_cache,
 )
-from src.neuron_model.spine_generation.evaluation.morphometrics import finder_bias, generated_morphometrics, real_morphometrics, sample_clouds
+from src.neuron_model.spine_generation.evaluation.morphometrics import cached_generated_morphometrics, finder_bias, real_morphometrics, sample_clouds
 from src.neuron_model.spine_generation.evaluation.report import EvaluationConfig, build_real_reference, evaluate_model, write_report
 from src.neuron_model.spine_generation.experiment.artifacts import write_json
 from src.neuron_model.spine_generation.experiment.config import load_config, resolve_path
@@ -136,6 +137,8 @@ def main() -> None:
                      extra_info={"models": {name: str(root) for name, root in args.model}})
     morph_cfg = cfg.get("morphometrics", {})
     chords = bool(morph_cfg.get("compute_chord_distribution", True))
+    morph_workers = int(morph_cfg.get("workers", 1))  # processes for the generated morphometrics (Windows: 16)
+    morph_cache = bool(morph_cfg.get("cache", True))   # <set>/morphometrics_<kind>.cache.parquet, reused when the meshes did not change
     finder = finder_from_config(morph_cfg.get("attachment_finder"))
     if finder is not None and morph_cfg.get("finder_bias_spines", 0):
         # the same finder on real test meshes vs their stage-1 attachment: how much of a
@@ -156,15 +159,20 @@ def main() -> None:
                 print(f"WARNING {name}: missing generation seeds {sorted(missing)} (protocol: {sorted(expected_seeds)})")
             per_seed = {}
             for seed, seed_dir in seed_dirs.items():
+                t0 = time.perf_counter()
                 meshes, reports, ids = load_generated_set(seed_dir, mesh_kind)
                 per_seed[seed] = {
-                    "gen_morph": generated_morphometrics(meshes, attachment_finder=finder, compute_chords=chords, sample_ids=ids),
+                    "gen_morph": cached_generated_morphometrics(seed_dir, mesh_kind, meshes, ids, attachment_finder=finder, compute_chords=chords,
+                                                                workers=morph_workers, use_cache=morph_cache),
                     "gen_clouds": sample_clouds(meshes, n_points, seed=seed),
                     "validity_raw" if mesh_kind == "raw" else "validity_postprocessed": reports,
                 }
                 _save_table(per_seed[seed]["gen_morph"], run.root / mesh_kind / f"morphometrics_{name}_seed{seed}.parquet")
-                print(f"{mesh_kind} {name} seed {seed}: {sum(m is not None for m in meshes)}/{len(meshes)} meshes")
+                print(f"{mesh_kind} {name} seed {seed}: {sum(m is not None for m in meshes)}/{len(meshes)} meshes "
+                      f"(load + morphometrics + clouds {time.perf_counter() - t0:.0f} s)", flush=True)
+            t0 = time.perf_counter()
             models[name] = evaluate_model(real, per_seed, eval_cfg)
+            print(f"{mesh_kind} {name}: metrics {time.perf_counter() - t0:.0f} s", flush=True)
         out = write_report(models, run.root / mesh_kind)
         print(f"{mesh_kind}: report -> {out}")
 

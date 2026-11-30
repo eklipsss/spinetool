@@ -40,6 +40,8 @@ evaluation:                      # EvaluationConfig fields
 # evaluation/attachment.py): faces around the point where the y axis enters the mesh from
 # below whose normal is within max_tilt_deg of -y; plane-section fallback.
 morphometrics:
+  workers: 1                       # processes for the generated meshes (each builds a CGAL polyhedron in a subprocess); Windows: 16
+  cache: true                      # <set>/morphometrics_<kind>.cache.parquet: a set evaluated again (A, real_poisson) is not remeasured
   attachment_finder:
     name: down_facing_cap          # null -> junction metrics NaN for generated sets
     max_tilt_deg: 60.0

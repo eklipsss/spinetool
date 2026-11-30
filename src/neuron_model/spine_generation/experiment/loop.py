@@ -91,6 +91,7 @@ def run_training(
 
     batches = infinite(train_loader)
     window: Dict[str, float] = {}
+    window_counts: Dict[str, int] = {}  # per key: metrics logged only on some steps (a penalty every k steps)
     window_n = 0
     started = time.perf_counter()
     last_metrics: Dict[str, float] = {}
@@ -121,19 +122,20 @@ def run_training(
         logs = {**logs, "grad_norm": grad_norm if grad_norm is not None else float("nan"), "lr": optimizer.param_groups[0]["lr"]}
         for key, value in logs.items():
             window[key] = window.get(key, 0.0) + float(value)
+            window_counts[key] = window_counts.get(key, 0) + 1
         window_n += 1
         if on_step is not None:
             on_step(step, logs)
         if step % loop.log_every == 0 or step == loop.max_steps:
             elapsed = time.perf_counter() - started
-            avg = {k: v / window_n for k, v in window.items()}
+            avg = {k: v / window_counts[k] for k, v in window.items()}  # mean over the steps that logged the key (2026-12-01)
             steps_per_second = window_n / max(elapsed, 1e-9)
-            logger.log("train", step, avg, steps_per_second=steps_per_second)
+            logger.log("train", step, avg, steps_per_second=steps_per_second, per_key_mean=True)
             remaining_steps = loop.max_steps - step
             eta_min = remaining_steps / steps_per_second / 60 if steps_per_second > 0 else float("nan")
             metrics_str = ", ".join(f"{k}={v:.4g}" for k, v in avg.items())
             print(f"step {step}/{loop.max_steps} ({steps_per_second:.2f} steps/s, ETA {eta_min:.1f} min) {metrics_str}", flush=True)
-            window, window_n, started = {}, 0, time.perf_counter()
+            window, window_counts, window_n, started = {}, {}, 0, time.perf_counter()
 
         metrics: Dict[str, float] = {}
         if validate_fn is not None and (step % loop.validate_every == 0 or step == loop.max_steps):
