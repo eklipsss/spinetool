@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -176,3 +177,45 @@ def test_parametric_spines_match_the_real_sizes_and_assemble():
     sp = SpinePool.from_meshes([(f"p{i}", m) for i, (m, _) in enumerate(pool)])
     res = assemble_branch(_trunk(), np.array([1500.0, 3500.0]), np.array([0.0, 2.0]), sp, AssemblyConfig(seed=1))
     assert res.branch["n_spines_placed"] >= 1 and set(np.unique(res.face_labels)) >= {0, 1}
+
+
+def test_denspine_crop_becomes_a_closed_labelled_mesh(tmp_path):
+    """A DenSpineEM-like solid cloud (voxels of a cylinder + a ball, nm, axis order z, y, x, a third of the voxels kept)."""
+    from src.neuron_model.segmentation.external import denspine_crop_sample
+
+    rng = np.random.default_rng(0)
+    g = np.stack(np.meshgrid(np.arange(-800, 800, 30.0), np.arange(-800, 1400, 8.0), np.arange(0, 5000, 8.0), indexing="ij"), -1).reshape(-1, 3)  # z, y, x
+    trunk = (g[:, 0] ** 2 + g[:, 1] ** 2) < 400.0 ** 2
+    head = ((g[:, 0]) ** 2 + (g[:, 1] - 950.0) ** 2 + (g[:, 2] - 2500.0) ** 2) < 300.0 ** 2
+    neck = (g[:, 0] ** 2 + (g[:, 2] - 2500.0) ** 2 < 80.0 ** 2) & (g[:, 1] > 350) & (g[:, 1] < 700)
+    keep = (trunk | head | neck) & (rng.random(len(g)) < 1 / 3)
+    lab = np.where(trunk[keep], 0, 5).astype(np.uint16)
+    np.savez(tmp_path / "0.npz", pc=g[keep].astype(np.int64), label=lab, trunk_id=np.array(1), trunk_pc=np.array([[0, 0, x] for x in range(0, 5000, 100)], float))
+    s = denspine_crop_sample(tmp_path / "0.npz", "mouse", n_eval_points=5000)
+    m = trimesh.Trimesh(s["vertices"], s["faces"], process=False)
+    assert m.is_watertight and m.volume > 0
+    vl = s["vertex_label"]
+    assert set(np.unique(vl)) == {0, 5} and 0.05 < (vl == 5).mean() < 0.5
+    near_head = np.linalg.norm(s["vertices"] - [2500.0, 950.0, 0.0], axis=1) < 250.0  # (x, y, z) after the axis swap
+    assert (vl[near_head] == 5).all()
+
+
+@pytest.mark.parametrize("mode", ["exact", "confocal"])
+def test_spinetool2_volumes_have_true_shaft_and_spines(tmp_path, mode):
+    pytest.importorskip("tifffile")
+    from src.neuron_model.segmentation.volumes import labelled_volumes, write_item
+
+    asm = _assembly(tmp_path, n=1)
+    m = trimesh.load(asm / "meshes" / "branch_00000.ply", process=False, force="mesh")
+    lab = np.load(asm / "labels" / "branch_00000.npz")["face_label"]
+    vol = labelled_volumes(m.vertices, m.faces, lab, mode=mode, seed=0)
+    z, y, x = vol["mask"].shape
+    assert x > y >= z  # the branch lies in the imaging plane, the optical axis (z) across it
+    true_vol = (vol["shaft"].sum() + vol["spine"].sum()) * np.prod(vol["scale_um"]) * 1e9  # nm^3
+    assert abs(true_vol / m.volume - 1) < 0.1  # voxelised truth keeps the mesh volume
+    assert vol["spine"].sum() > 0 and not (vol["shaft"] & vol["spine"]).any()
+    assert len(np.unique(vol["instances"][vol["spine"] > 0])) == len(np.unique(lab[lab > 0]))
+    if mode == "exact":
+        assert (vol["mask"] == ((vol["shaft"] | vol["spine"]) > 0)).all()
+    entry = write_item(vol, tmp_path / "items" / "b0", "b0")
+    assert entry["scale"] == vol["scale_um"] and Path(entry["spine_mask"]).exists() and entry["shaft_vsot"].endswith("vsot_dendrite.tif")

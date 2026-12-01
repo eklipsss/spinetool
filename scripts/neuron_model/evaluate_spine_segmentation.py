@@ -5,7 +5,8 @@
         --predictor R10=run:<run R10> --predictor S=run:<run S> --predictor S2R10=run:<run S->R10> \
         --pair S2R10:R10 --pair S:R10 --out runs/analysis/neuron-model/<date>_spine-seg-eval
 
-References: ``vertex_label`` (spines/), ``vertex_label_alt`` (NEURD), ``synapse`` (VORTEX points). ``--synapse-only``
+References: ``vertex_label`` (spines/; DenSpineEM: manual), ``vertex_label_alt`` (NEURD), ``synapse`` (VORTEX points),
+``points`` (DenSpineEM labelled points: the point IoU of Gu et al. 2025; use ``--reference vertex_label points`` there). ``--synapse-only``
 keeps only samples with synapse points (the independent reference; fast). Writes per_sample.csv, summary.csv,
 pairs.csv, summary.md.
 """
@@ -55,6 +56,8 @@ def main() -> None:
     frames = []
     for ix in args.index:
         t = pd.read_parquet(ix)
+        if len(t) == 0 or "path" not in t.columns:
+            raise SystemExit(f"{ix}: empty sample index (an export that found nothing); re-run the export")
         t["abs_path"] = [str(Path(ix).parent / p) for p in t["path"]]
         frames.append(t)
     t = pd.concat(frames, ignore_index=True)

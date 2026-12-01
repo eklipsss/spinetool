@@ -20,9 +20,12 @@ rem       S2R10 S then fine-tuned on the same real 10 %%
 rem AX6 evaluation of the LAST checkpoints (rule fixed in advance) on all val branches with spines: references spines/,
 rem     NEURD and VORTEX synapses; paired neuron bootstrap S2R10 - R10, S - R10, models - labellings.
 rem     Success (stated in advance): S2R10 - R10 synapse recall > 0 with the 95 %% interval above 0 at a false rate not higher.
+rem AX7 external test DenSpineEM (train mode): download ~9 GB (M50 + M10), meshes at 95 nm, point IoU as Gu et al. 2025
+rem     (their PointNet++ 69.5 / 73.3 %%, Point Transformer + FFD 90.7 / 91.7 %%; our conversion ceiling ~0.96 on one crop)
 rem Two modes (argument 1), so the CPU / NAS part can run NEXT TO a GPU chain (AV) and the trainings after it:
 rem   prep   AX0-AX4 only (generation, assembly, export, label agreement; CPU and NAS, no GPU)
-rem   train  AX5-AX6 only (reuses the samples of a previous prep run)
+rem   real   AX3-AX4 only (the NAS part again; 2026-12-01 the prep run met the NAS offline and exported 0 neurons)
+rem   train  AX5-AX7 only (reuses the samples of a previous prep / real run; stops if the real index is empty)
 rem   (none) everything
 rem Log: scripts\neuron_model\overnight\2026-12-01_AX_spine-segmentation-pilot.bat prep > logs_AX_prep.txt 2>&1
 rem      scripts\neuron_model\overnight\2026-12-01_AX_spine-segmentation-pilot.bat train > logs_AX_train.txt 2>&1
@@ -46,9 +49,12 @@ cd /d %REPO%
 set MODE=%1
 set REAL=%SAMPLES%\index_minnie65.parquet
 set SYN=%SAMPLES%\index_synthetic_assembly_seg.parquet
+if /i "%MODE%"=="real" goto :ax3
 if /i "%MODE%"=="train" (
   if not exist %REAL% (echo NO real samples %REAL%: run the prep mode first & goto :end)
   if not exist %SYN% (echo NO synthetic samples %SYN%: run the prep mode first & goto :end)
+  python -c "import sys, pandas as pd; sys.exit(0 if len(pd.read_parquet(r'%REAL%')) else 1)"
+  if errorlevel 1 (echo EMPTY real samples %REAL%: run this chain with the argument real ^(NAS online^) & goto :end)
   goto :ax5
 )
 set T0N=
@@ -75,6 +81,8 @@ echo ===== [AX2] synthetic samples, remeshed to 95 nm ===== %date% %time%
 python scripts\neuron_model\export_segmentation_samples.py synthetic --assembly %TP%\assembly_seg --valid-only --remesh-edge-nm 95 --out %SAMPLES%
 if errorlevel 1 (echo SYNTHETIC EXPORT FAILED & goto :end)
 
+:ax3
+if not exist %RAW%\minnie65 (echo NAS %RAW%\minnie65 is not reachable: real export skipped & goto :end)
 echo ===== [AX3] real Minnie65 samples: 10 %% of train neurons + val neurons ===== %date% %time%
 python scripts\neuron_model\export_segmentation_samples.py real --root %RAW% --dataset minnie65 --metadata-dir %META% ^
   --splits %SPLITS%\splits_v1.parquet --only-splits train val --split-fraction train=0.1 --seed 1 --out %SAMPLES%
@@ -87,6 +95,7 @@ python scripts\neuron_model\evaluate_spine_segmentation.py --index %REAL% --spli
   --predictor neurd=label:vertex_label_alt --pair neurd:spines --out %SEG%\label_agreement_val
 
 if /i "%MODE%"=="prep" (echo prep done: run this chain with the argument train after the GPU is free & goto :end)
+if /i "%MODE%"=="real" (echo real export done: run this chain with the argument train after the GPU is free & goto :end)
 
 :ax5
 set COMMON=data.operator_cache=%OPS% "data.val.indexes=[%REAL%]" data.val.limit=600 train.validate_every=1000 train.checkpoint_every=1000 train.keep_every=1000
@@ -106,11 +115,13 @@ python scripts\neuron_model\train_spine_segmentation.py --config %CFG% name=spin
 
 :ax6
 set PRED=--predictor spines=label:vertex_label --predictor neurd=label:vertex_label_alt
+set PREDM=
 for %%n in (r10 s s2r10) do (
   set R=
   for /f "delims=" %%d in ('dir /b /ad /o-n %RUNS%\*_spine-seg-%%n 2^>nul') do (if not defined R set R=%RUNS%\%%d)
   if defined R (
     set PRED=!PRED! --predictor %%n=run:!R!
+    set PREDM=!PREDM! --predictor %%n=run:!R!
     echo run %%n: !R!
   )
 )
@@ -120,6 +131,13 @@ python scripts\neuron_model\evaluate_spine_segmentation.py --index %REAL% --spli
 echo ===== [AX6b] the same on the val branches that carry VORTEX synapses (any number of spines) ===== %date% %time%
 python scripts\neuron_model\evaluate_spine_segmentation.py --index %REAL% --split val --synapse-only !PRED! ^
   --pair s2r10:r10 --pair s:r10 --pair r10:spines --pair s2r10:spines --operator-cache %OPS% --out %SEG%\evaluation_val_synapses
+
+echo ===== [AX7] external test DenSpineEM (manual labels; M50 Kasthuri + M10 early MICrONS; H10 = H01, left out) ===== %date% %time%
+set DS=C:\Users\Student\LipsEkaterina\data\denspine
+if not exist %DS%\mouse_1000000_10000 python scripts\neuron_model\export_denspine_samples.py --download --root %DS% --parts seg_den mouse
+if not exist %SAMPLES%\index_denspine.parquet python scripts\neuron_model\export_denspine_samples.py --root %DS% --parts seg_den mouse --remesh-edge-nm 95 --out %SAMPLES%
+if defined PREDM python scripts\neuron_model\evaluate_spine_segmentation.py --index %SAMPLES%\index_denspine.parquet --split test !PREDM! ^
+  --reference vertex_label points --pair s2r10:r10 --pair s:r10 --operator-cache %OPS% --out %SEG%\evaluation_denspine
 
 :end
 echo ===== chain AX done ===== %date% %time%

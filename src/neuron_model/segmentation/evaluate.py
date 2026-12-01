@@ -5,7 +5,9 @@ of the pilot) or a stored labelling (``label:<key>``, e.g. ``label:vertex_label`
 = NEURD), so the algorithmic labellings and the models are scored by the same code against the same references:
 
 - a labelling (``vertex_label`` / ``vertex_label_alt``): area IoU of the spine class and per-spine F1 (IoU >= 0.5);
-- the VORTEX synapse points (independent, manual): recall of "spine" synapses and false rate on "shaft" synapses.
+- the VORTEX synapse points (independent, manual): recall of "spine" synapses and false rate on "shaft" synapses;
+- ``points``: the labelled points of an external set (DenSpineEM ``eval_xyz`` / ``eval_label``), each taking the prediction
+  of its nearest vertex: the point IoU of the spine class as reported by Gu et al. 2025.
 
 Set-level numbers are pooled over samples (sums of areas / counts). Confidence intervals: cluster bootstrap over neurons
 (all samples of a resampled neuron enter together). A pair of predictors is compared PAIRED: the same resampled neurons
@@ -74,7 +76,16 @@ def per_sample_rows(paths: Sequence[str], neurons: Sequence[str], predictions: M
         for name, preds in predictions.items():
             pred = preds[path]
             for ref in references:
-                if ref == "synapse":
+                if ref == "points":  # labelled points of an external set (DenSpineEM): the point IoU of Gu et al. 2025
+                    if "eval_xyz" not in s:
+                        continue
+                    from scipy.spatial import cKDTree
+
+                    from .metrics import semantic_scores
+
+                    _, nearest = cKDTree(np.asarray(s["vertices"], float)).query(np.asarray(s["eval_xyz"], float))
+                    r = semantic_scores(np.asarray(pred, bool)[nearest], np.asarray(s["eval_label"]) > 0, np.ones(len(nearest)))
+                elif ref == "synapse":
                     if "synapse_xyz" not in s:
                         continue
                     r = evaluate_prediction(pred, {**s, "vertex_label": np.zeros(len(pred), int)}, mass, adjacency=adj, min_vertices=min_vertices)

@@ -67,6 +67,23 @@ def load_sample(path: Path) -> Dict[str, Any]:
     return out
 
 
+def index_row(path: Path, out: Path, s: Dict[str, Any]) -> Dict[str, Any]:
+    """Row of an ``index_*.parquet``: relative path, source, neuron, split, sizes, spine counts, synapse / point counts."""
+    vl = np.asarray(s["vertex_label"])
+    m = s["meta"]
+    row = {"path": str(Path(path).relative_to(out)), "source": m.get("source"), "neuron_id": m.get("neuron_id"), "branch": m.get("branch"),
+           "split": m.get("split"), "n_vertices": int(len(s["vertices"])), "n_faces": int(len(s["faces"])),
+           "n_spines": int(len(np.unique(vl[vl > 0]))), "spine_vertex_fraction": float((vl > 0).mean())}
+    if "vertex_label_alt" in s:
+        alt = np.asarray(s["vertex_label_alt"])
+        row.update(n_spines_alt=int(len(np.unique(alt[alt > 0]))), spine_vertex_fraction_alt=float((alt > 0).mean()))
+    if "synapse_spine" in s:
+        row.update(n_synapse_spine=int((np.asarray(s["synapse_spine"]) == 1).sum()), n_synapse_shaft=int((np.asarray(s["synapse_spine"]) == 0).sum()))
+    if "eval_label" in s:
+        row.update(n_eval_points=int(len(s["eval_label"])))
+    return row
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # synthetic branches (assemble_branches.py output with labels/)
 # ---------------------------------------------------------------------------------------------------------------------

@@ -26,21 +26,11 @@ import pandas as pd
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 
-from src.neuron_model.segmentation.samples import attach_synapses, real_branch_sample, save_sample, synthetic_sample, vortex_points  # noqa: E402
+from src.neuron_model.segmentation.samples import attach_synapses, index_row, real_branch_sample, save_sample, synthetic_sample, vortex_points  # noqa: E402
 
 
 def _row(path: Path, out: Path, s: dict) -> dict:
-    vl = s["vertex_label"]
-    m = s["meta"]
-    row = {"path": str(path.relative_to(out)), "source": m.get("source"), "neuron_id": m.get("neuron_id"), "branch": m.get("branch"),
-           "split": m.get("split"), "n_vertices": int(len(s["vertices"])), "n_faces": int(len(s["faces"])),
-           "n_spines": int(len(np.unique(vl[vl > 0]))), "spine_vertex_fraction": float((vl > 0).mean())}
-    if "vertex_label_alt" in s:
-        alt = s["vertex_label_alt"]
-        row.update(n_spines_alt=int(len(np.unique(alt[alt > 0]))), spine_vertex_fraction_alt=float((alt > 0).mean()))
-    if "synapse_spine" in s:
-        row.update(n_synapse_spine=int((s["synapse_spine"] == 1).sum()), n_synapse_shaft=int((s["synapse_spine"] == 0).sum()))
-    return row
+    return index_row(path, out, s)
 
 
 def export_synthetic(args) -> None:
@@ -100,6 +90,8 @@ def select_neurons(split_of: dict, splits, fractions: dict, seed: int) -> list:
 
 def export_real(args) -> None:
     root = args.root / args.dataset
+    if not root.is_dir():
+        raise SystemExit(f"{root} is not reachable (NAS offline?): nothing exported, the old index is left as it is")
     split_of = neuron_splits(args.splits) if args.splits else {}
     if args.neuron_id:
         neurons = list(args.neuron_id)
@@ -111,6 +103,8 @@ def export_real(args) -> None:
     else:
         neurons = sorted(p.name for p in root.iterdir() if p.is_dir() and any(p.glob("limb_*")))
     print(f"{len(neurons)} neurons to export", flush=True)
+    if not neurons:
+        raise SystemExit(f"no neurons to export under {root}: check --splits / --only-splits and that the NAS is online")
     syn = {}
     if args.metadata_dir:
         ids = [int(n) for n in neurons if str(n).isdigit()]
