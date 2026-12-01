@@ -1,6 +1,6 @@
 """Calibrate the reconstruction backends (Screened Poisson, Marching Cubes) on real validation spines.
 
-Stage 3 of docs/neuron-model/s-module-implementation-plan.md - run on the
+Stage 3 of docs/neuron-model/methods/s-module-implementation-plan.md - run on the
 Windows workstation BEFORE training any generator:
 
     python scripts/neuron_model/calibrate_reconstruction.py \

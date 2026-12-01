@@ -1,6 +1,6 @@
 """Quality of the generation, real vs generated, per module: tables and distribution figures (2026-11-24).
 
-Protocol: ``docs/neuron-model/generation-quality-protocol.md``. Everything here READS the outputs of the existing
+Protocol: ``docs/neuron-model/specs/generation-quality-protocol.md``. Everything here READS the outputs of the existing
 evaluations, nothing is regenerated:
 
 * S, overall: an ``evaluate_generators.py`` run (``real_test_morphometrics.parquet`` + ``postprocessed/

@@ -7,7 +7,7 @@ by MLPs conditioned on z into a 3-D cloud; any number of grid points can be deco
 and generates 8192 (the input of our Poisson chain d8_pw8).
 
 Orientation (``mode``): our spines live in a frame tied to the dendrite (origin = attachment centre, +y away from the
-trunk), so orientation is part of the shape (docs/neuron-model/24.11-bridge-matching.md).
+trunk), so orientation is part of the shape (docs/neuron-model/methods/24.11-bridge-matching.md).
   * ``invariant``  - the decoder output IS the cloud: the code cannot tell a spine from its rotated copy, so the decoder
                      has to guess the orientation from the invariant shape (the plain VN embedding; tests the claim that
                      an invariant encoder loses the tilt of the spine);

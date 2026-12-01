@@ -1,5 +1,5 @@
 """HTML report of ``scripts/neuron_model/morphology_by_condition.py``: where the spine morphology differs significantly
-between cell types and compartments (style: docs/neuron-model/html-materials-style-guide.md, kit: html_kit.py).
+between cell types and compartments (style: docs/neuron-model/technical/html-materials-style-guide.md, kit: html_kit.py).
 
 Reads the output folder of the analysis (the test tables + the neuron-level medians) and writes ``<date>_<what it compares>.html`` (``report_name``) next to
 them. Page logic: ``assets/morphology_report.js``.

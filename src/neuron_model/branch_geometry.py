@@ -1,7 +1,7 @@
 """Geometry of dendritic branch shafts for modules T and P.
 
 Pure functions (no file I/O) behind the branch preprocessing
-(``docs/neuron-model/tp-branch-preprocessing.md``):
+(``docs/neuron-model/preprocessing/tp-branch-preprocessing.md``):
 
 - spine-vertex matching by coordinates (shaft-only surface);
 - centreline recovery from cross-sections: the raw ``branch_skeleton.npy`` lies on the

@@ -26,6 +26,6 @@ echo MoGen B curves run: %B%
 echo ===== [F2-2/2] MoGen B curves ===== %date% %time%
 python scripts\neuron_model\eval_training_curves.py --run %B% --weights ema --n-spines 1000 --n-draws 3 --include-init
 
-echo Open: %B%\training_curves\curves.html ; record the run folder in docs\neuron-model\runs-and-outputs-registry.md
+echo Open: %B%\training_curves\curves.html ; record the run folder in docs\neuron-model\technical\runs-and-outputs-registry.md
 :end
 echo ===== F2 done ===== %date% %time%

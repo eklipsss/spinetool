@@ -1,4 +1,4 @@
-"""Branch preprocessing for modules T and P (docs/neuron-model/tp-branch-preprocessing.md).
+"""Branch preprocessing for modules T and P (docs/neuron-model/preprocessing/tp-branch-preprocessing.md).
 
 Windows, full Minnie65. The output is small (a few GB) -> write it to the LOCAL disk (fast small-file writes; the fit
 scripts then read it locally); the input (~160 GB of meshes) is read from the NAS once. No --splits: the split is

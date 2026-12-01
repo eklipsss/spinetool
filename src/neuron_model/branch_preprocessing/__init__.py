@@ -1,4 +1,4 @@
-"""Branch preprocessing for modules T and P (docs/neuron-model/tp-branch-preprocessing.md)."""
+"""Branch preprocessing for modules T and P (docs/neuron-model/preprocessing/tp-branch-preprocessing.md)."""
 
 from .config import BranchPreprocessingConfig, load_config
 from .runner import consolidate, reapply_eligibility, run

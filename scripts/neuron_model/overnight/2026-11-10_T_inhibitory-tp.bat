@@ -1,6 +1,6 @@
 @echo off
 rem 2026-11-10, chain T (CPU only, ~2-4 h; can run IN PARALLEL with chain S): inhibitory neurons into T0 / P0 / P1.
-rem Decision of 2026-11-10 (docs/neuron-model/compartment-by-direction.md, section 9): the axon of a neuron WITHOUT an apical
+rem Decision of 2026-11-10 (docs/neuron-model/methods/compartment-by-direction.md, section 9): the axon of a neuron WITHOUT an apical
 rem   dendrite (BC, BPC, MC, NGC, Unsure I) is its thin and long limb (median branch radius < 180 nm, cable > 1.5 mm; checked
 rem   against synapses: 97-99 %% of the presynaptic points of the 7 well-annotated inhibitory neurons); the WHOLE limb is
 rem   axon_like (simple variant, ~14 %% of its cable are dendritic branches - accepted loss), the other limbs get the new

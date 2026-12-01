@@ -9,7 +9,7 @@ rem     (radius +21 nm, spines +4 per branch), and the mean level of the 74 neur
 rem     (about 2 standard errors). Same T0 (newest *_t0-neuron), same P1, --seed 2, the three modes, Minnie65 and H01,
 rem     evaluate_assembled_branches + diagnose_tp_counts -> tp_generation\minnie_h01_neuron\{minnie65,h01}\generated\*_seed2
 rem     (CPU ~30 min). AO1 picks these sets up together with seed 1.
-rem AO1 make_quality_report.py (protocol: docs\neuron-model\generation-quality-protocol.md): tables and distribution figures,
+rem AO1 make_quality_report.py (protocol: docs\neuron-model\specs\generation-quality-protocol.md): tables and distribution figures,
 rem     real against generated, for
 rem       S overall   - evaluation of chain AI (A and v3, seeds 1 + 2, floor = real spines through d8_pw8) and, if present,
 rem                     the DRS evaluation of chain AK3;

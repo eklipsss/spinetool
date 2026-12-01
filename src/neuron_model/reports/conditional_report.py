@@ -1,5 +1,5 @@
 """HTML report of ``scripts/neuron_model/conditional_generation_report.py``: strict statistical checks of a conditional spine generator
-(tests A-F of ``spine_generation/evaluation/conditional_tests.py``; style: docs/neuron-model/html-materials-style-guide.md, kit: html_kit.py).
+(tests A-F of ``spine_generation/evaluation/conditional_tests.py``; style: docs/neuron-model/technical/html-materials-style-guide.md, kit: html_kit.py).
 
 Reads ``results.json`` + ``run_info.json`` of the analysis folder, writes ``<date>_conditional-generation-report.html`` next to them.
 Page logic: ``assets/conditional_report.js``.

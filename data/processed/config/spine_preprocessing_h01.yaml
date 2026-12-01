@@ -5,7 +5,7 @@
 # Minnie65 skeleton lying ON the membrane; whether the H01 skeleton does is not checked).
 # Input: H01_Seg (neuron_<id>/limb_NNN/branch_NNN/{branch_mesh.off, spines/}), nm.
 # Spine preprocessing config for the neuron-model S module.
-# See docs/neuron-model/s-module-preprocessing.md (section 5).
+# See docs/neuron-model/preprocessing/s-module-preprocessing.md (section 5).
 # Keys inside each section are SpinePreprocessingConfig field names.
 # All lengths are in the native physical unit of the data (Minnie/H01: nm).
 #
@@ -17,7 +17,7 @@
 # than editing these defaults for a one-off machine-specific run.
 #
 # Full-dataset runs on the Windows workstation (see
-# docs/neuron-model/windows-workstation-specs.md for the measured hardware):
+# docs/neuron-model/technical/windows-workstation-specs.md for the measured hardware):
 #   --workers ~20-28      (24 physical cores / 32 logical; leave a few free)
 #   --batch-size 512-1024 (bigger batches amortise the full-table parquet
 #                          rewrite after each batch over many more rows -

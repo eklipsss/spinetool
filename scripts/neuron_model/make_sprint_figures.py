@@ -11,7 +11,7 @@
         --t0-run runs/training/neuron-model/<id>_t0 \
         --assembled-eval <tp-dir>/assembly_<date>
 
-Colours follow docs/neuron-model/html-materials-style-guide.md (series pink / green / violet, real data grey, white
+Colours follow docs/neuron-model/technical/html-materials-style-guide.md (series pink / green / violet, real data grey, white
 background). Only reads files; matplotlib on CPU.
 """
 

@@ -1,4 +1,4 @@
-"""S-module spine generators (docs/neuron-model/s-module-technical-spec.md).
+"""S-module spine generators (docs/neuron-model/specs/s-module-technical-spec.md).
 
 Subpackages:
 
@@ -11,5 +11,5 @@ Subpackages:
 - ``models.spine_vae`` / ``models.spine_mogen`` - the generators;
 - ``evaluation`` - morphometric / distribution / diversity metrics.
 
-See docs/neuron-model/s-module-implementation-plan.md for the stage plan.
+See docs/neuron-model/methods/s-module-implementation-plan.md for the stage plan.
 """

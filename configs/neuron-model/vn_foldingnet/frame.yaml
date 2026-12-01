@@ -1,6 +1,6 @@
 # VN + FoldingNet autoencoder (the architecture used in the lab for spine embeddings) + normalizing flow over its codes,
 # trained on the SAME spines as MoGen A and the VAE (cache of splits_dev_100n) and evaluated by the same protocol
-# (comparison model, 2026-11-24; src/neuron_model/spine_generation/models/spine_foldnet, docs/neuron-model/24.11-bridge-matching.md).
+# (comparison model, 2026-11-24; src/neuron_model/spine_generation/models/spine_foldnet, docs/neuron-model/methods/24.11-bridge-matching.md).
 #   python scripts/neuron_model/train_vn_foldingnet.py --config configs/neuron-model/vn_foldingnet/frame.yaml \
 #     "data.manifests=['cache/minnie65_dev/manifest.parquet']" data.splits=data/processed/neuron-model/splits/splits_dev_100n.parquet
 # mode frame: invariant code + equivariant frame, the decoder output rotated back (loses no orientation); the flow models

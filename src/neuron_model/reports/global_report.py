@@ -1,9 +1,9 @@
 """Global report: composition of the datasets, distributions of every metric, which metrics differ between dendrite types
-(and which do NOT), with the confounding stated. Style: docs/neuron-model/html-materials-style-guide.md; kit: html_kit.py.
+(and which do NOT), with the confounding stated. Style: docs/neuron-model/technical/html-materials-style-guide.md; kit: html_kit.py.
 
 Input = the folder written by ``scripts/neuron_model/build_global_tables.py`` (``<table>.json`` records, ``run_info.json``).
 Output = ``<date>_global-report.html`` next to it. Page logic: ``assets/global_report.js``. Design and statistics:
-docs/neuron-model/global-report-design.md. Sections 0-5 of the design; section 4 (generated dendrites) is built from the
+docs/neuron-model/technical/global-report-design.md. Sections 0-5 of the design; section 4 (generated dendrites) is built from the
 ``generated_*`` tables (global_report/generated.py) and stays a stub when the folder has none.
 """
 
@@ -552,7 +552,7 @@ def build_report(folder: Path, out: Optional[Path] = None) -> Path:
                       "**Что не утверждается.** Страница не делает причинных выводов о виде и лечении, не считает p > 0,05 доказательством сходства, не сопоставляет типы клеток разных датасетов по названию и не применяет общую поправку на множественность по всем семействам сразу."],
                      title="Ограничения", tone="pink"))
     body.append('<footer class="page">Данные: таблицы scripts/neuron_model/build_global_tables.py (морфометрики этапа 8 предобработки S, таблицы ветвей T и P, метаданные репозитория). '
-                'Страница: src/neuron_model/reports/global_report.py, логика — assets/global_report.js; проект и схемы — docs/neuron-model/global-report-design.md. Значения в мкм (пересчёт из нм).</footer>')
+                'Страница: src/neuron_model/reports/global_report.py, логика — assets/global_report.js; проект и схемы — docs/neuron-model/technical/global-report-design.md. Значения в мкм (пересчёт из нм).</footer>')
     js = (Path(__file__).parent / "assets" / "global_report.js").read_text(encoding="utf-8")
     out = Path(out) if out else folder / report_name(info)
     out.write_text(page("Глобальный отчёт по датасетам", "".join(body), payload, js), encoding="utf-8")

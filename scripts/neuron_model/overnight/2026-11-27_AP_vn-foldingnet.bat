@@ -3,7 +3,7 @@ rem 2026-11-27, chain AP. VN + FoldingNet + normalizing flow (the architecture u
 rem on the SAME spines as MoGen A and the VAE and evaluated by the SAME protocol. GPU ~4-6 h (training), CPU ~5 h (Poisson
 rem meshes, evaluation). Run when the GPU is free (after AM); the CPU part can overlap AL / AO.
 rem
-rem Model (src\neuron_model\spine_generation\models\spine_foldnet, docs\neuron-model\24.11-bridge-matching.md):
+rem Model (src\neuron_model\spine_generation\models\spine_foldnet, docs\neuron-model\methods\24.11-bridge-matching.md):
 rem   encoder Vector Neurons DGCNN (rotation-equivariant), invariant code (512) = global VN features projected onto an
 rem   equivariant frame R; decoder FoldingNet (2-D 45 x 45 grid folded twice), Chamfer loss, 2048 points, no rotations.
 rem   AP1 mode frame     - the decoder output is rotated back by R (keeps the orientation in the dendrite frame);

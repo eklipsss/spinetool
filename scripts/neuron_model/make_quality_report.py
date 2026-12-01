@@ -4,7 +4,7 @@
         [--s-eval <evaluate_generators run>] [--s-conditional <conditional report dir> ...] \
         [--tp <generate_tp set>[@label] ...] [--cell-types datasets/minnie65/cell_types_with_nucleus.csv] [--n-boot 1000]
 
-Protocol and meaning of every number: docs/neuron-model/generation-quality-protocol.md (src/neuron_model/quality_report.py).
+Protocol and meaning of every number: docs/neuron-model/specs/generation-quality-protocol.md (src/neuron_model/quality_report.py).
 S per type: the real spines of a type are the rows of the real table of --s-eval (or --real-table) whose neuron has that
 type in --cell-types (binary or detailed, whichever the report compares). T and P: the newest of <set>/evaluation_paired,
 <set>/evaluation (evaluate_assembled_branches.py). Writes <out>/quality_report.md, CSV tables and PNG figures. CPU, minutes.
@@ -47,7 +47,7 @@ def main() -> None:
     args = ap.parse_args()
 
     lines = ["# Качество генерации: таблицы и рисунки", "",
-             "Протокол и смысл каждой величины — `docs/neuron-model/generation-quality-protocol.md`. Создано `scripts/neuron_model/make_quality_report.py`.", ""]
+             "Протокол и смысл каждой величины — `docs/neuron-model/specs/generation-quality-protocol.md`. Создано `scripts/neuron_model/make_quality_report.py`.", ""]
     if args.s_eval:
         lines += Q.s_overall(args.s_eval, args.out, n_boot=args.n_boot)
     if args.s_conditional:

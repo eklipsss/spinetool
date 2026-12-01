@@ -1,5 +1,5 @@
 # Spine segmentation on branch meshes: DiffusionNet (src/neuron_model/segmentation), pilot P1 of
-# docs/neuron-model/applied-tasks-review.md. Sample indexes come from scripts/neuron_model/export_segmentation_samples.py.
+# docs/neuron-model/reviews/applied-tasks-review.md. Sample indexes come from scripts/neuron_model/export_segmentation_samples.py.
 #   python scripts/neuron_model/train_spine_segmentation.py --config configs/neuron-model/segmentation/diffusionnet.yaml \
 #     "data.train.indexes=[<out>/index_minnie65.parquet]" "data.val.indexes=[<out>/index_minnie65.parquet]"
 # Regimes (section 2.3): real only with data.train.real_neuron_fraction 1 / 0.1 / 0.01; synthetic only (train.indexes =

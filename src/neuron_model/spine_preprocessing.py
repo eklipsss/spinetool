@@ -1,6 +1,6 @@
 """Spine mesh preprocessing for the neuron-model ``S`` module.
 
-Implements ``docs/neuron-model/s-module-preprocessing.md``:
+Implements ``docs/neuron-model/preprocessing/s-module-preprocessing.md``:
 
 1. ``seal``         sealing + attachment loop / attachment cap;
 2. ``false-spine``  false spine detection (skeleton distance profile);
@@ -214,7 +214,7 @@ class SpinePreprocessingConfig:
     check_self_intersections: bool = True
     # True by default: a needs_review mesh (e.g. self_intersections - a
     # small, localized geometric defect, often already present in the raw
-    # segmented mesh - see docs/neuron-model/s-module-preprocessing.md 3.8.4)
+    # segmented mesh - see docs/neuron-model/preprocessing/s-module-preprocessing.md 3.8.4)
     # is not excluded from pointcloud/SDF/morphometrics/train_eligible by
     # default; it is still flagged for manual review. Set False for a
     # stricter run that keeps only geometrically pristine (`valid`) meshes.
@@ -1227,7 +1227,7 @@ def _map_chunksize(records: Sequence[SpineRecord], workers: int) -> int:
     ``load_skeleton_segments_cached`` actually hit its cache instead of
     re-reading ``branch_skeleton.npy`` once per spine - worthwhile when the
     raw dataset sits on a slow network share (see
-    docs/neuron-model/windows-workstation-specs.md).
+    docs/neuron-model/technical/windows-workstation-specs.md).
 
     Sized as ``min(average branch size in this batch, items // workers)``:
     the first term is how much locality is actually available; the second

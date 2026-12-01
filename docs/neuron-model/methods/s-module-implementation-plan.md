@@ -1,6 +1,6 @@
 # План реализации моделей генерации шипиков (модуль S)
 
-Реализация ТЗ `docs/neuron-model/s-module-technical-spec.md`: три финальные модели
+Реализация ТЗ `docs/neuron-model/specs/s-module-technical-spec.md`: три финальные модели
 
 ```text
 A. MoGen pretrained (mouse_mixed) → fine-tuned на шипиках
@@ -228,10 +228,10 @@ python -m pip install -r requirements\pip_win_torch_requirements.txt  # torch + 
 python -m pytest tests\neuron_model -rs                               # 79 passed, 0 skipped ожидается
 
 # 1) после полной предобработки: split + bbox (один раз, замораживаются)
-python scripts\neuron_model\build_splits.py --config configs\neuron-model\data\splits_v1.yaml "manifests=['O:/Datasets/Minnie65/preprocessed/minnie65/manifest.parquet']"
+python scripts\neuron_model\build_splits.py --config configs\neuron-model\data\splits_v1.yaml "manifests=['O:/Datasets/Minnie65/preprocessed/manifest.parquet']"
 
 # 2) калибровка reconstruction (до обучения генераторов), затем перенести выбранное в reconstruction/*.yaml и frozen: true
-python scripts\neuron_model\calibrate_reconstruction.py --config configs\neuron-model\reconstruction\calibration.yaml "data.manifests=['O:/Datasets/Minnie65/preprocessed/minnie65/manifest.parquet']" workers=16
+python scripts\neuron_model\calibrate_reconstruction.py --config configs\neuron-model\reconstruction\calibration.yaml "data.manifests=['O:/Datasets/Minnie65/preprocessed/manifest.parquet']" workers=16
 
 # 3) MoGen: чекпоинт -> (JAX-окружение) экспорт весов + эталон -> проверка порта
 python scripts\neuron_model\download_mogen_checkpoint.py --name mouse_mixed --out data\external\mogen
@@ -245,7 +245,7 @@ python scripts\neuron_model\train_mogen.py --config configs\neuron-model\mogen\p
 python scripts\neuron_model\train_vae.py --config configs\neuron-model\vae\baseline.yaml "data.manifests=[...]"
 
 # 5) оценка: 1000 сэмплов x 5 seed на модель (generate_mogen.py --n-samples 1000 --seed 1..5), затем одна команда на все модели
-python scripts\neuron_model\evaluate_generators.py --config configs\neuron-model\evaluation\default.yaml --model mogen_ft=runs\training\neuron-model\<id>\meshes --model mogen_scratch=runs\training\neuron-model\<id>\meshes "data.manifests=['O:/Datasets/Minnie65/preprocessed/minnie65/manifest.parquet']"
+python scripts\neuron_model\evaluate_generators.py --config configs\neuron-model\evaluation\default.yaml --model mogen_ft=runs\training\neuron-model\<id>\meshes --model mogen_scratch=runs\training\neuron-model\<id>\meshes "data.manifests=['O:/Datasets/Minnie65/preprocessed/manifest.parquet']"
 ```
 
 JAX-окружение для этапа 4.1/4.2 (отдельное, чтобы не трогать `neuron-model`; проверено на mac, воспроизводимо и на Windows/WSL2):

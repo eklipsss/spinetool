@@ -1,7 +1,7 @@
 @echo off
 setlocal enabledelayedexpansion
 rem 2026-12-01, chain AX: pilot P1.3-P1.5 of the applied task "spine segmentation trained on synthetic branches"
-rem (docs\neuron-model\applied-tasks-review.md, section 2). Roughly 1 day: CPU for generation / assembly / export,
+rem (docs\neuron-model\reviews\applied-tasks-review.md, section 2). Roughly 1 day: CPU for generation / assembly / export,
 rem the NAS read of ~130 neurons (~2-3 h), GPU for the three trainings. Disk: samples + operator cache ~40-60 GB on C:.
 rem Install first (once): pip install robust_laplacian   (optional; without it the cotangent Laplacian is used)
 rem

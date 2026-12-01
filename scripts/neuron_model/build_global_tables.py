@@ -1,5 +1,5 @@
 """Tables of the global report: inventory, descriptive statistics and significance tests for every dataset given.
-(src/neuron_model/global_report; design: docs/neuron-model/global-report-design.md). CPU, minutes; run on Windows.
+(src/neuron_model/global_report; design: docs/neuron-model/technical/global-report-design.md). CPU, minutes; run on Windows.
 
     python scripts/neuron_model/build_global_tables.py ^
         --spines minnie65=C:\\...\\cache\\morphometrics_minnie65_full.parquet h01=C:\\...\\h01\\preprocessed_v2\\H01_Seg\\morphometrics.parquet ^

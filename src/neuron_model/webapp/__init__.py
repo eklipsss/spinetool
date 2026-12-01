@@ -1,4 +1,4 @@
-"""Public web application of the branch generator (docs/neuron-model/webapp-architecture.md).
+"""Public web application of the branch generator (docs/neuron-model/webapp/webapp-architecture.md).
 
 The core works without a web framework:
 

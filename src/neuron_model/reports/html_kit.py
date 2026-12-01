@@ -1,6 +1,6 @@
 """Building blocks of the project's self-contained HTML materials (one visual style for all of them).
 
-Rules and rationale: ``docs/neuron-model/html-materials-style-guide.md``. In short:
+Rules and rationale: ``docs/neuron-model/technical/html-materials-style-guide.md``. In short:
 
 - one file, opens offline: plotly.js and all data are inlined (no CDN, no server);
 - white surface, near-black text, the project's pink + green as the data colours (validated for colour-vision

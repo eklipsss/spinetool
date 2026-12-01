@@ -1,4 +1,4 @@
-"""Condition vector of the spine generator (docs/neuron-model/s-module-conditional-design.md, section 3).
+"""Condition vector of the spine generator (docs/neuron-model/specs/s-module-conditional-design.md, section 3).
 
 The condition is a concatenation of one-hot BLOCKS; a block of zeros means "unknown". This lets one model be
 conditioned on partial information (a dataset without cell types, a spine without a compartment) and, with block

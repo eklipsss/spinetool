@@ -1,4 +1,4 @@
-# Branch preprocessing for modules T and P (docs/neuron-model/tp-branch-preprocessing.md).
+# Branch preprocessing for modules T and P (docs/neuron-model/preprocessing/tp-branch-preprocessing.md).
 # All lengths in nanometres. Paths/parallelism are CLI flags (scripts/neuron_model/run_branch_preprocessing.py);
 # only the algorithm parameters below enter the config hash (a neuron is redone when they change).
 #

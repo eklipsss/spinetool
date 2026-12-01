@@ -1,5 +1,5 @@
 # Common experiment defaults for every S-module generator
-# (docs/neuron-model/s-module-implementation-plan.md). Model configs inherit
+# (docs/neuron-model/methods/s-module-implementation-plan.md). Model configs inherit
 # this via `defaults:`; override on the CLI with key=value.
 seed: 20260929
 device: auto              # auto -> cuda, then mps, then cpu

@@ -15,7 +15,7 @@ distribution distance can separate "real" from "generated" even for a perfect ge
   postprocess = the VAE chain with a perfect decoder -> VAE floor;
 - ``confocal``: the real mesh as a confocal microscope would show it (``src/neuron_model/confocal_imaging.py``: fill, PSF blur,
   confocal voxels, threshold, Marching Cubes) -> the EM spine in the imaging domain of LabID (not a generator floor: the
-  imaging model of the domain shift, docs/neuron-model/confocal-imaging-model.md).
+  imaging model of the domain shift, docs/neuron-model/methods/confocal-imaging-model.md).
 
 The outputs use the generator layout (``<root>/<control>/seed_<s>/sample_<i>/generated_mesh_{raw,postprocessed}.off`` +
 ``mesh_validation_*.json``), so ``evaluate_generators.py --model real_poisson=<root>/poisson`` evaluates them with the very

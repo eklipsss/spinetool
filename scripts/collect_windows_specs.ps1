@@ -1,6 +1,6 @@
 <#
   Collects Windows workstation characteristics relevant to running the
-  neuron-model preprocessing pipeline (docs/neuron-model/s-module-preprocessing.md)
+  neuron-model preprocessing pipeline (docs/neuron-model/preprocessing/s-module-preprocessing.md)
   on the full Minnie/H01 datasets: CPU/RAM sizing for --workers/--batch-size,
   local-disk vs NAS (O:\) I/O throughput, small-file write performance,
   filesystem limits, and Python/CGAL compatibility.
@@ -12,7 +12,7 @@
 
   The script writes a plain-text report to your Desktop and opens it in
   Notepad. Paste its full contents back into the chat so it can be recorded
-  in docs/neuron-model/windows-workstation-specs.md.
+  in docs/neuron-model/technical/windows-workstation-specs.md.
 #>
 
 $report = Join-Path $env:USERPROFILE "Desktop\windows_specs_report.txt"

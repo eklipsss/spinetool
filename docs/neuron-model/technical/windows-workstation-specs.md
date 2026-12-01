@@ -12,7 +12,7 @@ slow NAS read throughput below.
 - macOS (this machine): code + tests on a small local subset of Minnie65
   (`datasets/minnie65/<neuron_id>/...`, three neurons).
 - Windows workstation: full-scale preprocessing of Minnie/H01/LabID
-  (`docs/neuron-model/s-module-preprocessing.md`), with its own CGAL Python
+  (`docs/neuron-model/preprocessing/s-module-preprocessing.md`), with its own CGAL Python
   bindings build (Windows, Python 3.10 - see `README.md` "Build CGAL for
   other platforms"), `requirements/conda_win_requirements.txt` (also
   Python 3.10 to match).

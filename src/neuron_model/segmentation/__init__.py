@@ -1,5 +1,5 @@
 """Spine segmentation on dendrite branch meshes, trained on synthetic and real branches (applied task of the generator,
-``docs/neuron-model/applied-tasks-review.md``, direction 1, pilot P1.0-P1.2, 2026-12-01).
+``docs/neuron-model/reviews/applied-tasks-review.md``, direction 1, pilot P1.0-P1.2, 2026-12-01).
 
 - ``samples``: one sample format for synthetic branches (assembly with exact face labels) and real branches (EM branch
   mesh + spine sub-meshes ``spines/`` and ``spines_neurd/``, VORTEX synapse points);

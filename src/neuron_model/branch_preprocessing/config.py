@@ -1,4 +1,4 @@
-"""Configuration of the branch preprocessing (docs/neuron-model/tp-branch-preprocessing.md).
+"""Configuration of the branch preprocessing (docs/neuron-model/preprocessing/tp-branch-preprocessing.md).
 
 All thresholds live in ``data/processed/config/branch_preprocessing.yaml``; the values below are
 the defaults from the specification. Lengths in nanometres.

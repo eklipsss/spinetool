@@ -1,7 +1,7 @@
-"""Build the model bundle of the web application (docs/neuron-model/webapp-architecture.md): one self-contained folder.
+"""Build the model bundle of the web application (docs/neuron-model/webapp/webapp-architecture.md): one self-contained folder.
 
 Windows (CPU; the spine morphometrics take ~0.5 s per spine - a library of a few thousand spines is under an hour). Step-by-step
-guide with the current run folders: docs/neuron-model/webapp-windows-deployment.md.
+guide with the current run folders: docs/neuron-model/webapp/webapp-windows-deployment.md.
 
     python scripts/neuron_model/build_webapp_bundle.py \
         --t0-run runs/training/neuron-model/<id>_t0 --p0-run runs/training/neuron-model/<id>_p1 --p0-bundle p1b2_bundle.json \

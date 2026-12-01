@@ -1,7 +1,7 @@
 """Export a MoGen (JAX/Flax/Orbax) checkpoint to plain .npz + reference outputs for the PyTorch parity test.
 
 Runs in the SEPARATE JAX environment (plan stage 4.1-4.2), NOT in the
-`neuron-model` env - see docs/neuron-model/s-module-implementation-plan.md
+`neuron-model` env - see docs/neuron-model/methods/s-module-implementation-plan.md
 "Этап 4". UNTESTED here (no JAX on the dev laptop): verify on the first run.
 
     python scripts/neuron_model/export_mogen_weights.py \

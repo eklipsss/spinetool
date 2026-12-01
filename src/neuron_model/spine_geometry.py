@@ -506,7 +506,7 @@ def load_skeleton_segments_cached(path: Path) -> List[Segment]:
     reloaded once per spine (per stage) with the plain function. That is a
     real cost when the raw dataset is read from a slow network share (the
     measured throughput on the Windows workstation NAS is a few MB/s at best,
-    see ``docs/neuron-model/windows-workstation-specs.md``): re-reading the
+    see ``docs/neuron-model/technical/windows-workstation-specs.md``): re-reading the
     same tiny file for every spine in a branch adds one round trip per spine
     instead of one per branch.
 

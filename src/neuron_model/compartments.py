@@ -133,7 +133,7 @@ def label_no_apical_neurons(limbs: pd.DataFrame, applicable: Dict[str, bool], *,
     The axon of an interneuron cannot be found by spines (its dendrites are aspiny too); it is the thin and long limb:
     median branch radius < ``radius_max_nm`` and cable > ``cable_min_nm`` (checked against synapses, 2026-11-10: on the
     7 inhibitory neurons with >= 1 000 presynaptic points this limb carries 97-99 % of them, the other limbs are thicker
-    and shorter; docs/neuron-model/compartment-by-direction.md, section 9). Such limbs -> ``axon_like``, the other limbs
+    and shorter; docs/neuron-model/methods/compartment-by-direction.md, section 9). Such limbs -> ``axon_like``, the other limbs
     of the neuron -> ``inhibitory_dendrite`` (no apical / basal split). A neuron without such a limb keeps
     ``not_applicable`` on every limb (its axon is not identified, so its dendrites cannot be separated from it); so do
     non-neuronal cells (``non_neuronal`` cell types, e.g. OLIGO). Needs ``limb_radius_nm`` and ``cable_nm``; returns a

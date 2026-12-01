@@ -1,4 +1,4 @@
-"""Condition vector e(C) of modules T and P (docs/neuron-model/module-interfaces-spec.md, section 7).
+"""Condition vector e(C) of modules T and P (docs/neuron-model/specs/module-interfaces-spec.md, section 7).
 
 Categorical features are one-hot with an explicit "unknown" category (a feature missing in a dataset is
 never mistaken for a real value) and a known-mask; the branch length L enters as log L. Two views:

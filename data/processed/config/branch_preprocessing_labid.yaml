@@ -9,7 +9,7 @@
 # NOT tuned yet (decide after the voxel size / z scale of LabID is known: a z scale changes the sections): invalid_section_fraction_max,
 # kink_floor_nm, end_distance_factor, position thresholds; 'outside_mesh' is 33-36 % of the sections even with the wider window.
 # Usage: run_branch_preprocessing.py --dataset labid --config data/processed/config/branch_preprocessing_labid.yaml ...
-# Branch preprocessing for modules T and P (docs/neuron-model/tp-branch-preprocessing.md).
+# Branch preprocessing for modules T and P (docs/neuron-model/preprocessing/tp-branch-preprocessing.md).
 # All lengths in nanometres. Paths/parallelism are CLI flags (scripts/neuron_model/run_branch_preprocessing.py);
 # only the algorithm parameters below enter the config hash (a neuron is redone when they change).
 #

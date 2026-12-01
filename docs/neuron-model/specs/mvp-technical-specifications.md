@@ -45,7 +45,7 @@ $$\boxed{p(T,P,S\mid C,L) = p(T\mid C,L) \cdot p(P\mid T,C,L) \cdot \prod_{i=1}^
 
 # Описание датасетов
 
-Датасеты описаны в файле `docs/neuron-model/data-description.md`.
+Датасеты описаны в файле `docs/neuron-model/data/data-description.md`.
 
 
 # Архитектура модели

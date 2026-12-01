@@ -9,7 +9,7 @@ rem AA2 T0 refit end to end with model.direction_options.fit_target=functionals 
 rem     fit without simulation corrections is only the start) + neuron cross-validation of T0 on the same 5 folds as X2 / Y10.
 rem     Criterion: no significant discrepancy of kappa rms, tortuosity, kappa autocorrelation in the CV.
 rem
-rem Part B, confocal imaging model (docs/neuron-model/confocal-imaging-model.md; parameters unknown until the laboratory answers):
+rem Part B, confocal imaging model (docs/neuron-model/methods/confocal-imaging-model.md; parameters unknown until the laboratory answers):
 rem AA3 Minnie65 train spines (local cache) as they are + through the imaging model on a grid: PSF narrow (55 / 180 nm, NA 1.4
 rem     confocal) and wide (90 / 270 nm), threshold 0.2 / 0.3 / 0.5, with the trunk; one isolated-spine variant; LabID healthy
 rem     (group Wt, z 0.7) as they are; decomposition of the Minnie65 -> LabID difference into imaging and rest.

@@ -1,4 +1,4 @@
-"""Training data of modules T and P from the branch preprocessing (docs/neuron-model/tp-branch-preprocessing.md, 11).
+"""Training data of modules T and P from the branch preprocessing (docs/neuron-model/preprocessing/tp-branch-preprocessing.md, 11).
 
 The preprocessing writes ``branches.parquet`` / ``branch_spines.parquet`` (dataset level, in its output root) and one
 ``branch_geometry.npz`` per merged branch (~56 000 small files on Minnie65). Reading those files one by one on every

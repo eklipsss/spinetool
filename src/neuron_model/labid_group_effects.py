@@ -1,6 +1,6 @@
 """Differences of spine morphometrics between the LabID groups (health, treatment) with the SOURCE IMAGE as the unit.
 
-LabID (Rakovskaya et al. 2023, docs/neuron-model/labid-data-provenance.md): cultured hippocampal neurons, Wt / Ab (amyloid
+LabID (Rakovskaya et al. 2023, docs/neuron-model/data/labid-data-provenance.md): cultured hippocampal neurons, Wt / Ab (amyloid
 oligomers) / Wt+9009 / Ab+9009 (treatment). Every branch folder is a crop of one source image = one cell, so the spines of
 one image are not independent: the unit is the image (``metadata.labid_source_id``). Acquisition differs between groups
 (section 2g of the provenance note): Wt and Ab are deconvolved and imaged with NA 1.40, the 9009 groups are NOT

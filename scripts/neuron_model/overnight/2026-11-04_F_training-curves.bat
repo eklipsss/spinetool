@@ -61,6 +61,6 @@ echo ===== [F4/4] MoGen A curves ===== %date% %time%
 python scripts\neuron_model\eval_training_curves.py --run %A% --weights ema --n-spines 1000 --n-draws 3
 
 echo Open: %VAE%\training_curves\curves.html and %A%\training_curves\curves.html
-echo Record both run folders in docs\neuron-model\runs-and-outputs-registry.md
+echo Record both run folders in docs\neuron-model\technical\runs-and-outputs-registry.md
 :end
 echo ===== F done ===== %date% %time%

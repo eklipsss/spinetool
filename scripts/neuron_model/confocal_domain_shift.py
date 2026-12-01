@@ -1,5 +1,5 @@
 """How much of the difference between Minnie65 (EM) and LabID (confocal) spines does the confocal imaging model explain?
-(src/neuron_model/spine_generation/evaluation/domain_shift.py, docs/neuron-model/confocal-imaging-model.md)
+(src/neuron_model/spine_generation/evaluation/domain_shift.py, docs/neuron-model/methods/confocal-imaging-model.md)
 
 Inputs are sets in the generator layout written by make_real_controls.py, all measured identically here:
 

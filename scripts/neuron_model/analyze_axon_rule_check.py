@@ -1,5 +1,5 @@
 """Second-stage analysis of a finished synapse check (validate_axon_rule.py) - the numbers of
-docs/neuron-model/compartment-by-direction.md, section 9.6. Tables only, no NAS (runs on the mac).
+docs/neuron-model/methods/compartment-by-direction.md, section 9.6. Tables only, no NAS (runs on the mac).
 
 Why a second stage: the summary of validate_axon_rule.py labels a limb "axon" / "dendrite" by >= 3 synapse points, which
 misleads when the coverage is uneven (presynapses are annotated in detail for a handful of inhibitory neurons only: a

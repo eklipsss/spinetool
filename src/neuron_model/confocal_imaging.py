@@ -1,6 +1,6 @@
 """Forward model of confocal imaging: what a fluorescence confocal microscope would have shown of an EM-reconstructed surface.
 
-Purpose (docs/neuron-model/confocal-imaging-model.md): LabID dendrites are confocal images (voxel 25 x 25 x 100 nm, optical
+Purpose (docs/neuron-model/methods/confocal-imaging-model.md): LabID dendrites are confocal images (voxel 25 x 25 x 100 nm, optical
 resolution ~200 nm laterally and ~600 nm axially), Minnie65 / H01 are electron-microscopy reconstructions (a few nm). A spine
 of a LabID mesh is the iso-surface of a blurred fluorescence image, not the membrane. To compare the two domains, the EM
 surface is passed through the same physics:

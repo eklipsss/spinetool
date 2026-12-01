@@ -36,7 +36,7 @@ cd /d %REPO%
 
 rem AB0 = AA3 again: in AA every job failed - the local cache minnie65_v1_60k has point clouds and SDF only, no local_sealed
 rem meshes. Now the meshes come from the NAS (manifest with absolute paths). LabID Wt WITHOUT the z 0.7 correction (labid_raw_z1:
-rem the 0.7 had no physical meaning, docs/neuron-model/labid-data-provenance.md). PSF narrow = NA 1.4 oil (the SpineTool protocol).
+rem the 0.7 had no physical meaning, docs/neuron-model/data/labid-data-provenance.md). PSF narrow = NA 1.4 oil (the SpineTool protocol).
 set CONF=%ANA%\2026-11-18_confocal
 set META=cache\manifest_minnie65_meta.parquet
 set LABIDZ1=C:\Users\Student\LipsEkaterina\data\labid\labid_raw_z1\labid\preprocessed\manifest.parquet

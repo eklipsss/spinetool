@@ -1,4 +1,4 @@
-# Confocal forward model (src/neuron_model/confocal_imaging.py, docs/neuron-model/confocal-imaging-model.md).
+# Confocal forward model (src/neuron_model/confocal_imaging.py, docs/neuron-model/methods/confocal-imaging-model.md).
 # Units nm. Known: LabID voxel 25 x 25 x 100 nm (laboratory, 2026-10-28). UNKNOWN until the laboratory answers: objective NA,
 # excitation / emission wavelengths, immersion medium, pinhole, deconvolution, threshold of the surface software. The PSF
 # below is a placeholder of a high-NA oil objective (NA 1.4, n 1.515, ex 488 / em 520 nm -> confocal Gaussian approximation

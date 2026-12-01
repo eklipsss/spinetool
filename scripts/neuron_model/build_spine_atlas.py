@@ -7,7 +7,7 @@
         [--n-real 1500 --n-gen 600 --n-train 1000 --traversal-spines 4]
 
 What is inside (data: src/neuron_model/spine_generation/atlas.py; page: src/neuron_model/reports/assets/spine_atlas.js;
-style: docs/neuron-model/html-materials-style-guide.md):
+style: docs/neuron-model/technical/html-materials-style-guide.md):
 
 1. summary tiles and a comparison table of every generated set against the real reference;
 2. a map of real and generated spines in the latent space of the VAE encoder (UMAP fitted on real spines) and in the

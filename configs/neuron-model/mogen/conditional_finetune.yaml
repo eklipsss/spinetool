@@ -1,4 +1,4 @@
-# Conditional MoGen A (docs/neuron-model/s-module-conditional-design.md): continue from the MoGen A run with a condition
+# Conditional MoGen A (docs/neuron-model/specs/s-module-conditional-design.md): continue from the MoGen A run with a condition
 # vector through the Dense_0 input (cond_dim 22). Data, scale, solver: as A (_common.yaml).
 #   python scripts/neuron_model/train_mogen.py --config configs/neuron-model/mogen/conditional_finetune.yaml \
 #       "data.manifests=['<cache>/manifest.parquet']" data.path_mode=absolute data.splits=<splits> data.drop_unassigned=true \
