@@ -51,7 +51,7 @@ for %%m in (independent per_neuron posterior) do (
   python scripts\neuron_model\make_quality_report.py --out %QR%\pooled_%%m --tp-pooled !POOL! --pooled-tag pooled_%%m
   if errorlevel 1 echo POOLED %%m FAILED
 )
-dir /b /s %QR%\pooled_*\*.png
+dir /b /s %QR%\tp_pooled_*.png
 goto :end
 
 :addnewest
