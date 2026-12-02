@@ -69,3 +69,14 @@ def test_s_overall_reads_an_evaluation_run(tmp_path):
     assert vol["significant"] and vol["d"] > 0.25
     assert not t[(t["set"] == "real_poisson")]["significant"].any()
     assert (tmp_path / "out" / "s_marginals.png").exists() and any("Значимых отличий" in l for l in lines)
+
+
+def test_tp_pooled_over_two_sets_finds_a_planted_shift_and_draws_one_figure(tmp_path):
+    a = _tp_set(tmp_path / "a", shift_radius=0.3)
+    b = _tp_set(tmp_path / "b", shift_radius=0.3)
+    lines = Q.tp_pooled([(a, "A"), (b, "B")], tmp_path / "out", tag="pooled", n_boot=100)
+    t = pd.read_csv(tmp_path / "out" / "tp_pooled.csv")
+    radius = t[t["metric"] == "mean_radius_nm"].iloc[0]
+    assert radius["n_gen"] == 240 and radius["lo"] > 0 and radius["q"] < 0.05
+    assert (t[t["metric"] == "tortuosity"]["q"] > 0.05).all()
+    assert (tmp_path / "out" / "tp_pooled.png").exists() and any("все наборы вместе" in l for l in lines)

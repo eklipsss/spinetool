@@ -37,7 +37,7 @@ S_NAMES = {"OpenAngle": "угол раскрытия", "CVD": "CVD", "AverageDis
 S_DISPLAY = {"AverageDistance": (1e-3, "мкм"), "LengthVolumeRatio": (1e6, "1/мкм²"), "LengthAreaRatio": (1e3, "1/мкм"), "Length": (1e-3, "мкм"),
              "JunctionArea": (1e-6, "мкм²"), "Area": (1e-6, "мкм²"), "Volume": (1e-9, "мкм³"), "ConvexHullVolume": (1e-9, "мкм³"),
              "OpenAngle": (1.0, "рад")}
-S_LABELS = {m: S_NAMES[m] + (f", {S_DISPLAY[m][1]}" if m in S_DISPLAY else "") for m in S_NAMES}
+S_LABELS = {m: S_NAMES[m][:1].upper() + S_NAMES[m][1:] +(f", {S_DISPLAY[m][1]}" if m in S_DISPLAY else "") for m in S_NAMES}
 SUMMARY_NAMES = {
     "validity_postprocessed.valid_mesh_rate": "Валидных сеток (после постобработки)",
     "mmd2_morphometrics": "MMD² по морфометрике",
@@ -55,13 +55,15 @@ SUMMARY_NAMES = {
     "w1_normalized.Area": "W₁/σ площади", "w1_normalized.CVD": "W₁/σ CVD", "w1_normalized.Length": "W₁/σ длины",
     "w1_normalized.OpenAngle": "W₁/σ угла раскрытия", "w1_normalized.Volume": "W₁/σ объёма",
 }
-T_FUNCTIONALS = {"mean_radius_nm": "средний радиус, нм", "radius_ratio_prox_dist": "радиус прокс. / дист.", "radius_cv": "CV радиуса",
-                 "kappa_rms_per_nm": "изгиб κ rms, 1/нм", "tortuosity": "извилистость", "kappa_autocorr_1um": "автокорреляция изгиба, 1 мкм"}
-P_BRANCH = {"n_spines": "шипиков на ветвь", "density_per_um": "плотность, 1/мкм", "no_spines": "доля ветвей без шипиков"}
-P_SPINE = {"nn_surface_nm": "ближайший сосед на поверхности, нм", "gap_nm": "интервал вдоль ветви, нм", "u": "положение вдоль ветви u", "theta": "угол вокруг оси θ"}
+T_FUNCTIONALS = {"mean_radius_nm": "Средний радиус, нм", "radius_ratio_prox_dist": "Радиус прокс. / дист.", "radius_cv": "CV радиуса",
+                 "kappa_rms_per_nm": "Изгиб κ rms, 1/нм", "tortuosity": "Извилистость", "kappa_autocorr_1um": "Автокорреляция изгиба, 1 мкм"}
+P_BRANCH = {"n_spines": "Шипиков на ветвь", "density_per_um": "Плотность, 1/мкм", "no_spines": "Доля ветвей без шипиков"}
+P_SPINE = {"nn_surface_nm": "Ближайший сосед на поверхности, нм", "gap_nm": "Интервал вдоль ветви, нм", "u": "Положение вдоль ветви u", "theta": "Угол вокруг оси θ"}
 
-REAL_C, GEN_C, FLOOR_C = "#8a8a8a", "#c2185b", "#2e7d32"
-GEN_EXTRA = ("#c2185b", "#6a1b9a", "#ef6c00", "#1565c0")
+# palette of docs/neuron-model/technical/html-materials-style-guide.md (validated): real = neutral grey, generated = pink
+REAL_C, GEN_C, FLOOR_C = "#8e9196", "#d6418f", "#3f8a2a"
+GEN_EXTRA = ("#d6418f", "#3f8a2a", "#8a6bd1", "#b7791f")
+TITLE_SIZE, SUPTITLE_SIZE, TICK_SIZE, LEGEND_SIZE = 13, 15, 9, 11  # slide-sized fonts (user request 2026-11-27)
 
 
 def _plt():
@@ -113,8 +115,30 @@ def _density(ax, v: np.ndarray, grid: np.ndarray, log: bool, **kw) -> None:
     ax.plot(grid, dens, **kw)
 
 
+def _log_ticks(ax, lo: float, hi: float) -> None:
+    """Readable ticks on a log x axis over a narrow range (1-2-5 steps, plain numbers): the default shows only powers
+    of ten and leaves most panels without labels."""
+    from matplotlib.ticker import FixedLocator, FuncFormatter, NullFormatter, NullLocator
+
+    e0, e1 = int(np.floor(np.log10(lo))), int(np.ceil(np.log10(hi)))
+    mults = (1, 2, 5) if np.log10(hi / lo) <= 1.6 else (1, 3) if np.log10(hi / lo) <= 2.6 else (1,)
+    ticks = [m * 10.0 ** e for e in range(e0, e1 + 1) for m in mults if lo <= m * 10.0 ** e <= hi]
+    if len(ticks) < 2:
+        ticks = list(np.geomspace(lo, hi, 3))
+
+    def fmt(v, _=None):
+        if v >= 1:
+            return f"{v:,.0f}".replace(",", "\u2009")
+        return f"{v:.2g}".replace(".", ",") if v >= 1e-3 else f"{v:.1e}".replace(".", ",").replace("e-0", "e-")
+
+    ax.xaxis.set_major_locator(FixedLocator(ticks))
+    ax.xaxis.set_minor_locator(NullLocator())
+    ax.xaxis.set_minor_formatter(NullFormatter())
+    ax.xaxis.set_major_formatter(FuncFormatter(fmt))
+
+
 def _hist_panel(ax, real: np.ndarray, gens: Dict[str, np.ndarray], floor: Optional[np.ndarray], title: str, log: bool,
-                real_label: str = "реальные", floor_label: str = "пол (реальные через цепочку)"):
+                real_label: str = "Реальные", floor_label: str = "Пол (реальные через цепочку)"):
     """Smoothed densities (Gaussian KDE; on the log scale for size-like quantities): real filled grey, floor dashed green,
     generated lines. With a log x axis the density is per unit of log x, so the areas stay comparable."""
     vals = [v for v in [real, floor, *gens.values()] if v is not None and len(v)]
@@ -127,7 +151,7 @@ def _hist_panel(ax, real: np.ndarray, gens: Dict[str, np.ndarray], floor: Option
         return
     lo, hi = np.quantile(allv, [0.005, 0.995])
     if not hi > lo:
-        ax.set_title(f"{title}\n(константа {lo:.3g})", fontsize=11)
+        ax.set_title(f"{title}\n(константа {lo:.3g})", fontsize=TITLE_SIZE)
         ax.set_yticks([])
         return
     log = log and lo > 0
@@ -146,16 +170,13 @@ def _hist_panel(ax, real: np.ndarray, gens: Dict[str, np.ndarray], floor: Option
         _density(ax, v, grid, log, color=c, lw=1.8, label=name)
     if log:
         ax.set_xscale("log")
-        from matplotlib.ticker import LogFormatterSciNotation, NullFormatter
-
-        ax.xaxis.set_minor_formatter(NullFormatter())
-        ax.xaxis.set_major_formatter(LogFormatterSciNotation(labelOnlyBase=False, minor_thresholds=(2, 0.5)))
-    ax.set_title(title, fontsize=11)
-    ax.tick_params(labelsize=7)
+        _log_ticks(ax, lo, hi)
+    ax.set_title(title, fontsize=TITLE_SIZE)
+    ax.tick_params(labelsize=TICK_SIZE)
     ax.set_yticks([])
 
 
-def _ecdf_panel(ax, real, gens, floor, title, log, real_label: str = "реальные", floor_label: str = "пол"):
+def _ecdf_panel(ax, real, gens, floor, title, log, real_label: str = "Реальные", floor_label: str = "Пол"):
     def line(v, **kw):
         v = np.sort(v[np.isfinite(v)])
         if len(v):
@@ -167,8 +188,8 @@ def _ecdf_panel(ax, real, gens, floor, title, log, real_label: str = "реаль
         line(v, color=c, lw=1.5, label=name)
     if log:
         ax.set_xscale("log")
-    ax.set_title(title, fontsize=11)
-    ax.tick_params(labelsize=7)
+    ax.set_title(title, fontsize=TITLE_SIZE)
+    ax.tick_params(labelsize=TICK_SIZE)
 
 
 def distribution_grid(real: pd.DataFrame, gens: Dict[str, pd.DataFrame], floor: Optional[pd.DataFrame], columns: Dict[str, str],
@@ -178,7 +199,7 @@ def distribution_grid(real: pd.DataFrame, gens: Dict[str, pd.DataFrame], floor: 
     plt = _plt()
     cols = [c for c in columns if c in real.columns]
     nrows = int(np.ceil(len(cols) / ncols))
-    fig, axes = plt.subplots(nrows, ncols, figsize=(3.4 * ncols, 2.6 * nrows), squeeze=False)
+    fig, axes = plt.subplots(nrows, ncols, figsize=(4.0 * ncols, 3.1 * nrows), squeeze=False)
     scale = scale or {}
     for ax, c in zip(axes.ravel(), cols):
         k = scale.get(c, 1.0)
@@ -190,9 +211,9 @@ def distribution_grid(real: pd.DataFrame, gens: Dict[str, pd.DataFrame], floor: 
     for ax in axes.ravel()[len(cols):]:
         ax.axis("off")
     h, lab = axes.ravel()[0].get_legend_handles_labels()
-    fig.legend(h, lab, loc="lower center", ncol=min(len(lab), 4), fontsize=8, frameon=False)
+    fig.legend(h, lab, loc="lower center", ncol=min(len(lab), 4), fontsize=LEGEND_SIZE, frameon=False)
     if suptitle:
-        fig.suptitle(suptitle, fontsize=13)
+        fig.suptitle(suptitle, fontsize=SUPTITLE_SIZE)
     fig.tight_layout(rect=(0, 0.06, 1, 0.96 if suptitle else 1))
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=150)
@@ -272,11 +293,11 @@ def correlation_figure(real: pd.DataFrame, sets: Dict[str, pd.DataFrame], path: 
     fig, axes = plt.subplots(1, 1 + len(sets), figsize=(3.6 * (1 + len(sets)), 3.6))
     axes = np.atleast_1d(axes)
     im = axes[0].imshow(cr, vmin=-1, vmax=1, cmap="PiYG")
-    axes[0].set_title("реальные", fontsize=11)
+    axes[0].set_title("Реальные", fontsize=TITLE_SIZE)
     for ax, (name, f) in zip(axes[1:], sets.items()):
         d = f[cols].corr(method="spearman").to_numpy() - cr
         ax.imshow(d, vmin=-1, vmax=1, cmap="PiYG")
-        ax.set_title(f"{name} − реальные\n(норма Фробениуса {np.sqrt(np.nansum(d ** 2)):.2f})", fontsize=11)
+        ax.set_title(f"{name} − реальные\n(норма Фробениуса {np.sqrt(np.nansum(d ** 2)):.2f})", fontsize=TITLE_SIZE)
     labels = [S_NAMES[c] for c in cols]
     for ax in axes:
         ax.set_xticks(range(len(cols)), labels, rotation=90, fontsize=6)
@@ -414,18 +435,18 @@ def tp_report(tp_dir: Path, out: Path, *, label: str = "", evaluation: Optional[
             out_lines.append(f"| {r['label']} | {r['n_gen']} / {r['n_real']} | {r['gen']:.4g} | {r['real']:.4g} | {r['diff']:+.3g}{star} [{r['lo']:+.3g}; {r['hi']:+.3g}] | {r['w1_sd']:.2f} | {ks_txt} |")
             all_rows.append({**r, "q": qq, "q_ks": qk, "table": title})
         return out_lines + [""]
-    lines += table(_diff_rows(gen, real, {"length_nm": "длина, нм", **T_FUNCTIONALS}, n_boot, seed), "T: функционалы ствола, все ветви")
+    lines += table(_diff_rows(gen, real, {"length_nm": "Длина, нм", **T_FUNCTIONALS}, n_boot, seed), "T: функционалы ствола, все ветви")
     lines += table(_diff_rows(gen, real, P_BRANCH, n_boot, seed), "P: число шипиков, все ветви")
     if len(gs):
         lines += table(_diff_rows(gs, rs, P_SPINE, n_boot, seed), "P: статистики по шипикам, все ветви")
     thin_g, thin_r = (gen["mean_radius_nm"] < 200).mean(), (real["mean_radius_nm"] < 200).mean()
     lines += [f"Доля тонких ветвей (средний радиус < 200 нм): сгенерированные {thin_g:.3f}, реальные {thin_r:.3f}.", ""]
-    distribution_grid(real, {"сгенерированные": gen}, None, T_FUNCTIONALS, out / f"t_{tag}.png", "hist",
+    distribution_grid(real, {"Сгенерированные": gen}, None, T_FUNCTIONALS, out / f"t_{tag}.png", "hist",
                       ["mean_radius_nm", "kappa_rms_per_nm", "radius_ratio_prox_dist"], f"Ствол: {tag}", ncols=3)
-    distribution_grid(real, {"сгенерированные": gen}, None, {"n_spines": P_BRANCH["n_spines"], "density_per_um": P_BRANCH["density_per_um"]},
+    distribution_grid(real, {"Сгенерированные": gen}, None, {"n_spines": P_BRANCH["n_spines"], "density_per_um": P_BRANCH["density_per_um"]},
                       out / f"p_branch_{tag}.png", "ecdf", [], f"Шипики на ветви: {tag}", ncols=2)
     if len(gs):
-        distribution_grid(rs, {"сгенерированные": gs}, None, P_SPINE, out / f"p_spines_{tag}.png", "hist", [], f"Расположение шипиков: {tag}", ncols=4)
+        distribution_grid(rs, {"Сгенерированные": gs}, None, P_SPINE, out / f"p_spines_{tag}.png", "hist", [], f"Расположение шипиков: {tag}", ncols=4)
     lines += [f"Рисунки: `t_{tag}.png`, `p_branch_{tag}.png`" + (f", `p_spines_{tag}.png`" if len(gs) else "") + ".", ""]
     for col in group_by:
         if col not in gen.columns or gen[col].nunique(dropna=True) < 2:
@@ -443,8 +464,96 @@ def tp_report(tp_dir: Path, out: Path, *, label: str = "", evaluation: Optional[
                 rows += _diff_rows(gs[gs["branch"].isin(idx)], rs[rs["branch"].isin(idx)], {"nn_surface_nm": P_SPINE["nn_surface_nm"], "gap_nm": P_SPINE["gap_nm"]}, n_boot, seed)
             lines += table(rows, title)
             safe = str(value).replace("/", "-")
-            distribution_grid(rr, {"сгенерированные": gg}, None, {**T_FUNCTIONALS, "n_spines": P_BRANCH["n_spines"], "density_per_um": P_BRANCH["density_per_um"]},
+            distribution_grid(rr, {"Сгенерированные": gg}, None, {**T_FUNCTIONALS, "n_spines": P_BRANCH["n_spines"], "density_per_um": P_BRANCH["density_per_um"]},
                               out / f"tp_{tag}_{col}-{safe}.png", "hist", ["mean_radius_nm", "kappa_rms_per_nm"], f"{tag}: {title}", ncols=4)
     out.mkdir(parents=True, exist_ok=True)
     pd.DataFrame(all_rows).to_csv(out / f"tp_{tag}.csv", index=False)
     return lines
+
+
+# ----------------------------------------------------------------------------------------------- T, P pooled over sets
+
+POOLED_PANELS = (("branch", "mean_radius_nm", True), ("branch", "radius_ratio_prox_dist", True), ("branch", "radius_cv", False),
+                 ("branch", "kappa_rms_per_nm", True), ("branch", "tortuosity", False), ("branch", "kappa_autocorr_1um", False),
+                 ("branch", "n_spines", False), ("branch", "density_per_um", False), ("spine", "nn_surface_nm", True),
+                 ("spine", "gap_nm", True), ("spine", "u", False), ("spine", "theta", False))
+
+
+def tp_pooled(sets: Sequence[Tuple[Path, str]], out: Path, *, title: str = "", tag: str = "pooled", n_boot: int = 1000,
+              seed: int = 0) -> List[str]:
+    """ALL generated branches of several ``generate_tp`` sets (datasets, seeds) against ALL their real source branches.
+
+    Every generated branch keeps the neuron of its real source (``_tp_frames``), so the neuron-level KS
+    (``significance.ks_neuron_floor_test``) and the neuron bootstrap work on the pooled table as on one set: the neurons
+    of different datasets are different units. The mixture of datasets / groups is the same on both sides (one generated
+    branch per real source). A source branch drawn in two sets (two seeds) enters twice on both sides. One figure with
+    12 panels (6 trunk functionals, spines per branch, density, 4 spine statistics) with the KS p in each panel, and one
+    table with BH over all its rows (the family of the figure)."""
+    from .significance import ks_neuron_floor_test  # noqa: F401  (used through _diff_rows)
+
+    out = Path(out)
+    G, R, GS, RS = [], [], [], []
+    for path, label in sets:
+        path = Path(path)
+        cands = [d for d in ("evaluation_paired", "evaluation") if (path / d / "evaluation_branches.csv").exists()]
+        if not cands:
+            raise SystemExit(f"no evaluation folder in {path}")
+        gen, real, gs, rs = _tp_frames(path, path / cands[0])
+        for f in (gen, real, gs, rs):
+            f["set"] = label
+        G.append(gen), R.append(real), GS.append(gs), RS.append(rs)
+    gen, real = pd.concat(G, ignore_index=True), pd.concat(R, ignore_index=True)
+    gs, rs = pd.concat(GS, ignore_index=True), pd.concat(RS, ignore_index=True)
+    rows = _diff_rows(gen, real, {"length_nm": "Длина, нм", **T_FUNCTIONALS}, n_boot, seed)
+    rows += _diff_rows(gen, real, P_BRANCH, n_boot, seed)
+    if len(gs):
+        rows += _diff_rows(gs, rs, P_SPINE, n_boot, seed)
+    q = _bh(np.array([r["p"] for r in rows], float))
+    q_ks = _bh(np.array([r.get("ks_p", np.nan) for r in rows], float))
+    for r, a, b in zip(rows, q, q_ks):
+        r.update(q=a, q_ks=b)
+    table = pd.DataFrame(rows)
+    out.mkdir(parents=True, exist_ok=True)
+    table.to_csv(out / f"tp_{tag}.csv", index=False)
+
+    plt = _plt()
+    fig, axes = plt.subplots(3, 4, figsize=(17, 12.5))
+    ks = {r["metric"]: r for r in rows}
+    for ax, (level, col, log) in zip(axes.ravel(), POOLED_PANELS):
+        g, r = (gen, real) if level == "branch" else (gs, rs)
+        if col not in g.columns:
+            ax.axis("off")
+            continue
+        label = {**T_FUNCTIONALS, **P_BRANCH, **P_SPINE}[col]
+        a, b = g[col].to_numpy(float), r[col].to_numpy(float)
+        if col == "n_spines":
+            _ecdf_panel(ax, b, {"Сгенерированные": a}, None, label, False)
+            ax.set_xlim(0, np.nanquantile(np.r_[a, b], 0.98))
+        else:
+            _hist_panel(ax, b, {"Сгенерированные": a}, None, label, log)
+        k = ks.get(col, {})
+        if np.isfinite(k.get("ks_p", np.nan)):
+            star = " *" if np.isfinite(k.get("q_ks", np.nan)) and k["q_ks"] < 0.05 else ""
+            ax.set_title(label + "\n" + f"КС p = {k['ks_p']:.2f}".replace(".", ",") + star, fontsize=TITLE_SIZE)
+    h, lab = axes.ravel()[0].get_legend_handles_labels()
+    fig.legend(h, lab, loc="lower center", ncol=2, fontsize=LEGEND_SIZE + 1, frameon=False)
+    n_neur = real["neuron"].nunique()
+    fig.suptitle(title or f"Ствол и расположение шипиков: все сгенерированные ветви против всех реальных "
+                          f"({len(gen)} ветвей, {n_neur} нейронов)", fontsize=SUPTITLE_SIZE)
+    fig.tight_layout(rect=(0, 0.04, 1, 0.96))
+    fig.savefig(out / f"tp_{tag}.png", dpi=160)
+    plt.close(fig)
+
+    names = ", ".join(f"`{l}`" for _, l in sets)
+    lines = [f"## T и P: все наборы вместе ({names})", "",
+             f"{len(gen)} пар «сгенерированная ветвь — реальный прототип», {n_neur} нейронов, {len(gs)} / {len(rs)} шипиков. "
+             "Разность медиан (для доли пустых ветвей — средних), 95 % интервал — бутстрэп нейронов; КС с нейроном как единицей; "
+             "* — q < 0,05 (BH по всем строкам таблицы). Рисунок `" + f"tp_{tag}.png" + "`.", "",
+             "| величина | n ген. / реал. | сгенерированные | реальные | разность [95 %] | W₁/σ | КС D (пол p95), p |", "| --- | --- | --- | --- | --- | --- | --- |"]
+    for r in rows:
+        star = "*" if np.isfinite(r["q"]) and r["q"] < 0.05 else ""
+        ks_txt = (f"{r['ks_d']:.3f} ({r['ks_d_floor_p95']:.3f}), {r['ks_p']:.3f}{'*' if np.isfinite(r['q_ks']) and r['q_ks'] < 0.05 else ''}"
+                  if np.isfinite(r.get("ks_d", np.nan)) else "")
+        lines.append(f"| {r['label']} | {r['n_gen']} / {r['n_real']} | {r['gen']:.4g} | {r['real']:.4g} | {r['diff']:+.3g}{star} "
+                     f"[{r['lo']:+.3g}; {r['hi']:+.3g}] | {r['w1_sd']:.2f} | {ks_txt} |")
+    return lines + [""]

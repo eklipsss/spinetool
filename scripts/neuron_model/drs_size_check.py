@@ -221,16 +221,21 @@ def fig_ks(plt, t, model, model_label, path):
     t = t[(t["model"] == model) & t["set"].isin(["rand", "drs"])]
     metrics = list(METRICS)
     share = t.assign(sig=t["ks_q"] < 0.05).groupby(["set", "metric"])["sig"].mean().unstack(0).reindex(metrics)
-    fig, ax = plt.subplots(figsize=(12, 4.8))
+    fig, ax = plt.subplots(figsize=(12, 5.6))
     x = np.arange(len(metrics))
     ax.bar(x - 0.2, share["rand"], 0.4, color=GREEN, label="Случайное подмножество того же размера")
     ax.bar(x + 0.2, share["drs"], 0.4, color=PINK, label=f"{model_label} + отбор")
+    for xi, (vr, vd) in enumerate(zip(share["rand"], share["drs"])):
+        ax.text(xi - 0.2, vr + 0.02, f"{vr:.2f}".replace(".", ","), ha="center", fontsize=9, color=MUTED)
+        ax.text(xi + 0.2, vd + 0.02, f"{vd:.2f}".replace(".", ","), ha="center", fontsize=9, color=PINK)
+    ax.set_yticks([0, 0.25, 0.5, 0.75, 1])
+    ax.set_yticklabels(["0", "0,25", "0,5", "0,75", "1"])
     ax.set_xticks(x)
     ax.set_xticklabels([RU[m] for m in metrics], rotation=30, ha="right")
     ax.set_ylabel("Доля повторов с отличием\n(КС, нейрон — единица, BH)")
-    ax.set_ylim(0, 1.05)
+    ax.set_ylim(0, 1.12)
     ax.set_title(f"КС с нейроном как единицей: {model_label} до и после отбора")
-    ax.legend(fontsize=10, loc="upper right")
+    ax.legend(fontsize=10, loc="upper center", bbox_to_anchor=(0.5, -0.42), ncol=2)
     fig.tight_layout()
     fig.savefig(path, dpi=160)
     plt.close(fig)
@@ -247,6 +252,7 @@ def main() -> None:
     ap.add_argument("--n-splits", type=int, default=200)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--fig-dir", type=Path, help="also copy the figures here")
+    ap.add_argument("--replot", action="store_true", help="only redraw the quantile and KS figures from the CSVs in --out")
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args()
     labels = dict(zip(args.model, args.label or args.model))
@@ -259,6 +265,17 @@ def main() -> None:
     splits = [rng.permutation(names)[: len(names) // 2] for _ in range(args.repeats)]
     args.out.mkdir(parents=True, exist_ok=True)
     plt = setup_style()
+    if args.replot:
+        t, q = pd.read_csv(args.out / "per_metric.csv"), pd.read_csv(args.out / "quantile_ratios.csv")
+        for model in args.model:
+            fig_quantiles(plt, q, model, labels[model], args.out / f"drs_quantiles_{model}.png")
+            fig_ks(plt, t, model, labels[model], args.out / f"drs_ks_{model}.png")
+        if args.fig_dir:
+            import shutil
+
+            for p in args.out.glob("*.png"):
+                shutil.copy2(p, args.fig_dir / p.name)
+        return
     tables, qtables, infos = [], [], []
     for model in args.model:
         gens = {s: pd.read_parquet(args.eval / "postprocessed" / f"morphometrics_{model}_seed{s}.parquet") for s in args.seeds}
