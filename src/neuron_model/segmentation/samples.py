@@ -64,6 +64,13 @@ def load_sample(path: Path) -> Dict[str, Any]:
     with np.load(path, allow_pickle=False) as z:
         out = {k: z[k] for k in z.files}
     out["meta"] = json.loads(str(out["meta"]))
+    m = out["meta"]
+    # real branches exported before 2026-12-02 have no vertex_label_alt where spines_neurd/ is absent (= NEURD found no
+    # spines there): read it as an empty labelling. The alt labelling was requested for every real Minnie65 export
+    # (label_source spines, default --alt spines_neurd); synthetic / DenSpineEM samples have no second labelling.
+    if "vertex_label_alt" not in out and m.get("alt_requested", m.get("label_source") == "spines"):
+        out["vertex_label_alt"] = np.zeros(len(out["vertices"]), dtype=np.int32)
+        m["alt_label_empty_folder"] = True
     return out
 
 
@@ -174,10 +181,14 @@ def real_branch_sample(branch_dir: Path, *, primary: str = "spines", alt: Option
     out = {"vertices": v, "faces": np.asarray(mesh.faces, dtype=np.int64), "vertex_label": a["labels"],
            "meta": {"label_source": primary, "n_spines": a["n_spines"], "n_unmatched_spine_vertices": a["n_unmatched"],
                     "n_conflict_vertices": a["n_conflict"], **(meta or {})}}
-    if alt and (branch_dir / alt).is_dir():
+    if alt:
+        # no <alt>/ folder = the second segmentation found no spines on this branch (the folders exist only where there are
+        # spines, as for spines/): an EMPTY labelling, not a missing one (2026-12-02: chain AX4 failed on such branches)
         b = submesh_vertex_labels(v, sorted(Path(p) for p in glob.glob(str(branch_dir / alt / "*.off"))))
         out["vertex_label_alt"] = b["labels"]
-        out["meta"].update(alt_label_source=alt, n_spines_alt=b["n_spines"])
+        out["meta"].update(alt_label_source=alt, n_spines_alt=b["n_spines"], alt_requested=True)
+    else:
+        out["meta"]["alt_requested"] = False
     return out
 
 

@@ -25,6 +25,7 @@ rem     (their PointNet++ 69.5 / 73.3 %%, Point Transformer + FFD 90.7 / 91.7 %%
 rem Two modes (argument 1), so the CPU / NAS part can run NEXT TO a GPU chain (AV) and the trainings after it:
 rem   prep   AX0-AX4 only (generation, assembly, export, label agreement; CPU and NAS, no GPU)
 rem   real   AX3-AX4 only (the NAS part again; 2026-12-01 the prep run met the NAS offline and exported 0 neurons)
+rem   agree  AX4 only (2026-12-02: AX4 of the real run failed on branches without spines_neurd/, fixed in samples.load_sample)
 rem   train  AX5-AX7 only (reuses the samples of a previous prep / real run; stops if the real index is empty)
 rem   (none) everything
 rem Log: scripts\neuron_model\overnight\2026-12-01_AX_spine-segmentation-pilot.bat prep > logs_AX_prep.txt 2>&1
@@ -50,6 +51,10 @@ set MODE=%1
 set REAL=%SAMPLES%\index_minnie65.parquet
 set SYN=%SAMPLES%\index_synthetic_assembly_seg.parquet
 if /i "%MODE%"=="real" goto :ax3
+if /i "%MODE%"=="agree" (
+  if not exist %REAL% (echo NO real samples %REAL%: run the real mode first & goto :end)
+  goto :ax4
+)
 if /i "%MODE%"=="train" (
   if not exist %REAL% (echo NO real samples %REAL%: run the prep mode first & goto :end)
   if not exist %SYN% (echo NO synthetic samples %SYN%: run the prep mode first & goto :end)
@@ -88,6 +93,7 @@ python scripts\neuron_model\export_segmentation_samples.py real --root %RAW% --d
   --splits %SPLITS%\splits_v1.parquet --only-splits train val --split-fraction train=0.1 --seed 1 --out %SAMPLES%
 if errorlevel 1 (echo REAL EXPORT FAILED & goto :end)
 
+:ax4
 echo ===== [AX4] agreement of spines/ and NEURD with the VORTEX synapses (val neurons) ===== %date% %time%
 python scripts\neuron_model\evaluate_spine_segmentation.py --index %REAL% --split val --synapse-only --predictor spines=label:vertex_label ^
   --predictor neurd=label:vertex_label_alt --pair neurd:spines --out %SEG%\label_agreement_val_synapses
@@ -96,6 +102,7 @@ python scripts\neuron_model\evaluate_spine_segmentation.py --index %REAL% --spli
 
 if /i "%MODE%"=="prep" (echo prep done: run this chain with the argument train after the GPU is free & goto :end)
 if /i "%MODE%"=="real" (echo real export done: run this chain with the argument train after the GPU is free & goto :end)
+if /i "%MODE%"=="agree" (echo label agreement done & goto :end)
 
 :ax5
 set COMMON=data.operator_cache=%OPS% "data.val.indexes=[%REAL%]" data.val.limit=600 train.validate_every=1000 train.checkpoint_every=1000 train.keep_every=1000

@@ -166,3 +166,4 @@ data/processed/*
 /cache/
 docs/thesis
 docs/neuron-model/sprints
+webapp_wheels/

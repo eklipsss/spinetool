@@ -57,6 +57,26 @@ def test_submesh_labels_and_synapse_attachment(tmp_path):
     assert counts == [1, 1] and a["synapse_spine"].tolist() == [1] and b["synapse_spine"].tolist() == [0]  # the far point is dropped
 
 
+def test_missing_neurd_folder_is_an_empty_labelling(tmp_path):
+    """spines_neurd/ exists only where NEURD found spines: its absence is an empty second labelling (chain AX4, 2026-12-02),
+    both for new exports and for samples exported before the fix (no vertex_label_alt in the file)."""
+    from src.neuron_model.segmentation.samples import real_branch_sample
+
+    big = trimesh.creation.icosphere(2, 1000.0)
+    b = tmp_path / "limb_000" / "branch_000"
+    (b / "spines").mkdir(parents=True)
+    big.export(b / "branch_mesh.off")
+    trimesh.Trimesh(big.vertices[big.faces[:10]].reshape(-1, 3), np.arange(30).reshape(10, 3), process=False).export(b / "spines" / "spine_000.off")
+    s = real_branch_sample(b)
+    assert s["vertex_label_alt"].shape == (len(big.vertices),) and s["vertex_label_alt"].max() == 0 and s["meta"]["alt_requested"]
+    assert "vertex_label_alt" not in real_branch_sample(b, alt="") and real_branch_sample(b, alt="")["meta"]["alt_requested"] is False
+    old_meta = {k: v for k, v in s["meta"].items() if k not in ("alt_requested", "alt_label_source", "n_spines_alt")}
+    p = save_sample(tmp_path / "old.npz", s["vertices"], s["faces"], s["vertex_label"], old_meta)
+    assert load_sample(p)["vertex_label_alt"].max() == 0
+    p = save_sample(tmp_path / "synthetic.npz", s["vertices"], s["faces"], s["vertex_label"], {"source": "synthetic", "label_source": "provenance"})
+    assert "vertex_label_alt" not in load_sample(p)
+
+
 def test_instance_metrics_and_hungarian_matching():
     plane = trimesh.creation.box(extents=[10, 1, 1]).subdivide().subdivide()
     adj = vertex_adjacency(len(plane.vertices), plane.faces)
