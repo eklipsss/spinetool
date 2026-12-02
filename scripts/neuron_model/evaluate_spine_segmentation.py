@@ -91,6 +91,10 @@ def main() -> None:
         pairs.to_csv(args.out / "pairs.csv", index=False)
     md = summary_markdown(summary, pairs)
     (args.out / "summary.md").write_text(md, encoding="utf-8")
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # Windows cp1251 console: the summary has U+2212
+    except Exception:  # noqa: BLE001
+        pass
     print(md)
     print(f"-> {args.out}")
 

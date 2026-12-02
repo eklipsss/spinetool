@@ -43,7 +43,10 @@ set MAN=%MA%\meshes_poisson_d8_pw8_n500\seed_1
 set P1H=%RUNS%\2026-11-17_072620_p1
 set SEG=%ANA%\spine_segmentation\2026-12-01_ax
 set SAMPLES=%SEG%\samples
-set OPS=C:\Users\Student\LipsEkaterina\GitHub\spinetool\cache\seg_operators
+rem 2026-12-03: the operator cache moved to D: (on C: the cache of AX5 filled the disk) and got unique names per sample
+rem (the old C:\...\cache\seg_operators has colliding names of different neurons: do not reuse it, it can be deleted)
+set OPS=D:\LipsEkaterina\cache\seg_operators
+set PYTHONIOENCODING=utf-8
 set CFG=configs\neuron-model\segmentation\diffusionnet.yaml
 
 cd /d %REPO%
@@ -105,6 +108,8 @@ if /i "%MODE%"=="real" (echo real export done: run this chain with the argument 
 if /i "%MODE%"=="agree" (echo label agreement done & goto :end)
 
 :ax5
+python -c "import shutil, sys; free = shutil.disk_usage(r'%OPS:~0,3%').free / 1e9; print(f'free on %OPS:~0,3%: {free:.0f} GB (the operator cache needs ~90 GB)'); sys.exit(0 if free > 100 else 1)"
+if errorlevel 1 (echo NOT ENOUGH SPACE for the operator cache on %OPS:~0,3% & goto :end)
 set COMMON=data.operator_cache=%OPS% "data.val.indexes=[%REAL%]" data.val.limit=600 train.validate_every=1000 train.checkpoint_every=1000 train.keep_every=1000
 
 echo ===== [AX5a] R10: real 10 %% only ===== %date% %time%
@@ -140,7 +145,7 @@ python scripts\neuron_model\evaluate_spine_segmentation.py --index %REAL% --spli
   --pair s2r10:r10 --pair s:r10 --pair r10:spines --pair s2r10:spines --operator-cache %OPS% --out %SEG%\evaluation_val_synapses
 
 echo ===== [AX7] external test DenSpineEM (manual labels; M50 Kasthuri + M10 early MICrONS; H10 = H01, left out) ===== %date% %time%
-set DS=C:\Users\Student\LipsEkaterina\data\denspine
+set DS=D:\LipsEkaterina\data\denspine
 if not exist %DS%\mouse_1000000_10000 python scripts\neuron_model\export_denspine_samples.py --download --root %DS% --parts seg_den mouse
 if not exist %SAMPLES%\index_denspine.parquet python scripts\neuron_model\export_denspine_samples.py --root %DS% --parts seg_den mouse --remesh-edge-nm 95 --out %SAMPLES%
 if defined PREDM python scripts\neuron_model\evaluate_spine_segmentation.py --index %SAMPLES%\index_denspine.parquet --split test !PREDM! ^

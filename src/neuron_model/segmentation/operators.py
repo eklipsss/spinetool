@@ -146,29 +146,53 @@ def hks(evals: np.ndarray, evecs: np.ndarray, times: np.ndarray) -> np.ndarray:
 
 
 def save_operators(path: Path, ops: Dict[str, Any]) -> None:
-    gx, gy = ops["gradX"].tocoo(), ops["gradY"].tocoo()
-    np.savez_compressed(path, mass=ops["mass"], evals=ops["evals"], evecs=np.asarray(ops["evecs"], dtype=np.float16), gx_row=gx.row, gx_col=gx.col, gx_val=gx.data,
-                        gy_row=gy.row, gy_col=gy.col, gy_val=gy.data, n=np.array(len(ops["mass"])), version=np.array(ops["version"]),
-                        backend=np.array(ops["laplacian_backend"]))
+    """Only the spectral part (mass, eigenvalues, float16 eigenvectors) is stored: the gradient operators are ~40 % of
+    the file and cost ~0.05 s per 18 000 vertices to rebuild (2026-12-03: the full cache of chain AX filled the disk).
+    Written to a temporary name and renamed, so an interrupted write never leaves a truncated cache file."""
+    path = Path(path)
+    tmp = path.with_name(path.name + ".tmp.npz")
+    np.savez_compressed(tmp, mass=ops["mass"], evals=ops["evals"], evecs=np.asarray(ops["evecs"], dtype=np.float16),
+                        n=np.array(len(ops["mass"])), version=np.array(ops["version"]), backend=np.array(ops["laplacian_backend"]))
+    tmp.replace(path)
 
 
-def load_operators(path: Path) -> Dict[str, Any]:
+def load_operators(path: Path, vertices_nm=None, faces=None) -> Dict[str, Any]:
+    """Spectral part from the file; the gradients are rebuilt from the mesh (``vertices_nm``, ``faces``) when given."""
     with np.load(path) as z:
-        n = int(z["n"])
-        return {"mass": z["mass"], "evals": z["evals"], "evecs": z["evecs"].astype(np.float32),
-                "gradX": sp.coo_matrix((z["gx_val"], (z["gx_row"], z["gx_col"])), shape=(n, n)).tocsr(),
-                "gradY": sp.coo_matrix((z["gy_val"], (z["gy_row"], z["gy_col"])), shape=(n, n)).tocsr(),
-                "version": int(z["version"]), "laplacian_backend": str(z["backend"]), "k_eig": int(len(z["evals"]))}
+        ops = {"mass": z["mass"], "evals": z["evals"], "evecs": z["evecs"].astype(np.float32), "n": int(z["n"]),
+               "version": int(z["version"]), "laplacian_backend": str(z["backend"]), "k_eig": int(len(z["evals"]))}
+        if "gx_row" in z.files:  # caches written before 2026-12-03 stored the gradients
+            n = ops["n"]
+            ops["gradX"] = sp.coo_matrix((z["gx_val"], (z["gx_row"], z["gx_col"])), shape=(n, n)).tocsr()
+            ops["gradY"] = sp.coo_matrix((z["gy_val"], (z["gy_row"], z["gy_col"])), shape=(n, n)).tocsr()
+    if "gradX" not in ops and vertices_nm is not None:
+        v = np.asarray(vertices_nm, dtype=np.float64) / UNIT_NM
+        f = np.asarray(faces, dtype=np.int64)
+        ops["gradX"], ops["gradY"] = gradient_operators(v, f, vertex_normals(v, f))
+    return ops
+
+
+def cache_key(sample_path: Path) -> str:
+    """Unique cache name of a sample: ``<parent>__<stem>_<hash of the full path>``. Before 2026-12-03 the key was the stem
+    alone, and in a flat cache folder the real samples of different neurons (all named ``limb_XXX__branch_YYY``) shared
+    one file: training read the operators of another mesh (chain AX5a: mask of 38 270 vertices against 26 147)."""
+    import hashlib
+
+    sample_path = Path(sample_path)
+    h = hashlib.sha1(str(sample_path.resolve()).encode("utf-8")).hexdigest()[:10]
+    return f"{sample_path.parent.name}__{sample_path.stem}_{h}"
 
 
 def operators_for(sample_path: Path, vertices_nm, faces, k_eig: int = 128, cache_dir: Optional[Path] = None, backend: str = "auto") -> Dict[str, Any]:
-    """Cached operators: ``<cache_dir or sample dir>/<sample stem>.ops_k<k>.npz``; recomputed when missing or of another version."""
+    """Cached operators: ``<cache_dir or sample dir>/<cache_key>.ops_k<k>.npz``; recomputed when missing, of another
+    version or of another number of vertices than the mesh."""
     sample_path = Path(sample_path)
-    cache = (Path(cache_dir) if cache_dir else sample_path.parent) / f"{sample_path.stem}.ops_k{k_eig}.npz"
+    n_vertices = len(vertices_nm)
+    cache = (Path(cache_dir) if cache_dir else sample_path.parent) / f"{cache_key(sample_path)}.ops_k{k_eig}.npz"
     if cache.exists():
         try:
-            ops = load_operators(cache)
-            if ops["version"] == OPERATOR_VERSION:
+            ops = load_operators(cache, vertices_nm, faces)
+            if ops["version"] == OPERATOR_VERSION and ops["n"] == n_vertices:
                 return ops
         except Exception:
             pass

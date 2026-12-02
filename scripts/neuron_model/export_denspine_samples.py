@@ -39,8 +39,16 @@ def download(root: Path, parts) -> None:
         for k, f in enumerate(files, 1):
             target = root / f
             if target.exists():
-                continue
-            urllib.request.urlretrieve(f"{HF}/resolve/main/{f}", target)
+                try:  # a truncated file of an interrupted download (2026-12-02: full disk) is fetched again
+                    import zipfile
+
+                    if not target.suffix == ".npz" or zipfile.is_zipfile(target):
+                        continue
+                except OSError:
+                    pass
+            tmp = target.with_name(target.name + ".part")
+            urllib.request.urlretrieve(f"{HF}/resolve/main/{f}", tmp)
+            tmp.replace(target)
             print(f"{part}: {k}/{len(files)} {f}", flush=True)
 
 

@@ -239,3 +239,20 @@ def test_spinetool2_volumes_have_true_shaft_and_spines(tmp_path, mode):
         assert (vol["mask"] == ((vol["shaft"] | vol["spine"]) > 0)).all()
     entry = write_item(vol, tmp_path / "items" / "b0", "b0")
     assert entry["scale"] == vol["scale_um"] and Path(entry["spine_mask"]).exists() and entry["shaft_vsot"].endswith("vsot_dendrite.tif")
+
+
+def test_operator_cache_keeps_same_named_samples_of_different_neurons_apart(tmp_path):
+    """Chain AX5a (2026-12-02): in a flat cache folder the real samples of different neurons share the file name
+    ``limb_000__branch_000``; the cache must not hand the operators of one mesh to another."""
+    from src.neuron_model.segmentation.operators import operators_for
+
+    small, big = trimesh.creation.icosphere(1, 1000.0), trimesh.creation.icosphere(3, 1000.0)
+    cache = tmp_path / "ops"
+    a = operators_for(tmp_path / "n1" / "limb_000__branch_000.npz", small.vertices, small.faces, 16, cache)
+    b = operators_for(tmp_path / "n2" / "limb_000__branch_000.npz", big.vertices, big.faces, 16, cache)
+    assert len(a["mass"]) == len(small.vertices) and len(b["mass"]) == len(big.vertices)
+    assert len(list(cache.glob("*.npz"))) == 2
+    again = operators_for(tmp_path / "n1" / "limb_000__branch_000.npz", small.vertices, small.faces, 16, cache)  # from the cache
+    assert again["gradX"].shape == (len(small.vertices),) * 2 and np.allclose(again["evals"], a["evals"])
+    other = operators_for(tmp_path / "n1" / "limb_000__branch_000.npz", big.vertices, big.faces, 16, cache)  # same name, other mesh
+    assert len(other["mass"]) == len(big.vertices)
