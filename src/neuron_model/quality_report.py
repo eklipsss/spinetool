@@ -539,7 +539,7 @@ def tp_pooled(sets: Sequence[Tuple[Path, str]], out: Path, *, title: str = "", t
     fig.legend(h, lab, loc="lower center", ncol=2, fontsize=LEGEND_SIZE + 1, frameon=False)
     n_neur = real["neuron"].nunique()
     fig.suptitle(title or f"Ствол и расположение шипиков: все сгенерированные ветви против всех реальных "
-                          f"({len(gen)} ветвей, {n_neur} нейронов)", fontsize=SUPTITLE_SIZE)
+                          f"({len(gen)} ветвей, нейронов: {n_neur})", fontsize=SUPTITLE_SIZE)
     fig.tight_layout(rect=(0, 0.04, 1, 0.96))
     fig.savefig(out / f"tp_{tag}.png", dpi=160)
     plt.close(fig)

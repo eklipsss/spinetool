@@ -108,8 +108,11 @@ if /i "%MODE%"=="real" (echo real export done: run this chain with the argument 
 if /i "%MODE%"=="agree" (echo label agreement done & goto :end)
 
 :ax5
-python -c "import shutil, sys; free = shutil.disk_usage(r'%OPS:~0,3%').free / 1e9; print(f'free on %OPS:~0,3%: {free:.0f} GB (the operator cache needs ~90 GB)'); sys.exit(0 if free > 100 else 1)"
-if errorlevel 1 (echo NOT ENOUGH SPACE for the operator cache on %OPS:~0,3% & goto :end)
+rem free space where the operator cache goes (the folder itself: a raw string r'D:\' would be a Python syntax error)
+if not exist %OPS% mkdir %OPS%
+python -c "import shutil, sys; free = shutil.disk_usage(sys.argv[1]).free / 1e9; print(f'free for the operator cache: {free:.0f} GB (it needs ~90 GB)'); sys.exit(0 if free > 100 else 3)" %OPS%
+if errorlevel 3 (echo NOT ENOUGH SPACE for the operator cache %OPS% & goto :end)
+if errorlevel 1 (echo FREE SPACE CHECK FAILED & goto :end)
 set COMMON=data.operator_cache=%OPS% "data.val.indexes=[%REAL%]" data.val.limit=600 train.validate_every=1000 train.checkpoint_every=1000 train.keep_every=1000
 
 echo ===== [AX5a] R10: real 10 %% only ===== %date% %time%
