@@ -534,7 +534,8 @@ def tp_pooled(sets: Sequence[Tuple[Path, str]], out: Path, *, title: str = "", t
         k = ks.get(col, {})
         if np.isfinite(k.get("ks_p", np.nan)):
             star = " *" if np.isfinite(k.get("q_ks", np.nan)) and k["q_ks"] < 0.05 else ""
-            ax.set_title(label + "\n" + f"КС p = {k['ks_p']:.2f}".replace(".", ",") + star, fontsize=TITLE_SIZE)
+            # p of the neuron-level KS and q after BH over all rows of the table (the family of the figure); * = q < 0.05
+            ax.set_title(label + "\n" + f"КС p = {k['ks_p']:.2f}, q = {k['q_ks']:.2f}".replace(".", ",") + star, fontsize=TITLE_SIZE)
     h, lab = axes.ravel()[0].get_legend_handles_labels()
     fig.legend(h, lab, loc="lower center", ncol=2, fontsize=LEGEND_SIZE + 1, frameon=False)
     n_neur = real["neuron"].nunique()

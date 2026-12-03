@@ -8,6 +8,7 @@ rem      against ALL their real source branches, neuron-level KS in every panel 
 rem        independent / per_neuron / posterior -> <out>\pooled_<mode>\tp_pooled_<mode>.png, .csv, quality_report.md
 rem      per_neuron is the honest "new neuron" mode (the neuron effect is drawn, nothing is taken from the source neuron).
 rem Log: scripts\neuron_model\overnight\2026-12-03_AY_tp-pooled-quality.bat > logs_AY.txt 2>&1
+rem Only the pooled part again: ...\2026-12-03_AY_tp-pooled-quality.bat pooled > logs_AY_pooled.txt 2>&1
 
 set REPO=C:\Users\Student\LipsEkaterina\GitHub\spinetool
 set ANA=runs\analysis\neuron-model
@@ -18,6 +19,8 @@ set QR=%ANA%\2026-12-03_quality-report-v2
 
 cd /d %REPO%
 if not exist %TPN% (echo NO AN sets %TPN% & goto :end)
+rem argument pooled: only AY2 (the pooled figures and tables, ~15 min), the report of AY1 is not redrawn
+if /i "%1"=="pooled" goto :ay2
 
 echo ===== [AY1] quality report with the new figure style ===== %date% %time%
 set TP=
@@ -35,6 +38,7 @@ if exist %EVAI%\real_test_morphometrics.parquet set SC=--s-eval %EVAI% --s-condi
 python scripts\neuron_model\make_quality_report.py --out %QR% %SC% --tp !TP!
 if errorlevel 1 echo QUALITY REPORT FAILED
 
+:ay2
 echo ===== [AY2] pooled T and P per T0 mode (Minnie65 + H01, seeds 1 and 2) ===== %date% %time%
 for %%m in (independent per_neuron posterior) do (
   set POOL=
