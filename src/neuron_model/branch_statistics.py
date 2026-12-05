@@ -37,10 +37,13 @@ import pandas as pd
 
 PCF_BINS_NM = ((0.0, 500.0), (500.0, 1000.0), (1000.0, 2000.0), (2000.0, 4000.0))
 TRUNK_METRICS = ("radius_median_nm", "radius_ratio", "ellipse_ratio", "tortuosity", "kappa_rms", "length_nm")
+# from the branch geometry (radius profile, bending on the node grid): only when the branches carry these columns
+# (``add_trunk_functionals`` with the local geometry pack), otherwise NaN; definitions = trunk_generation.fit.functionals
+GEOMETRY_TRUNK_METRICS = ("radius_cv", "kappa_autocorr")
 PLACEMENT_METRICS = ("density_per_um", "spines_per_branch", "share_empty")
-SPATIAL_METRICS = tuple(f"pcf_{int(a)}_{int(b)}" for a, b in PCF_BINS_NM) + ("gap_cv", "nn_along_nm")
+SPATIAL_METRICS = tuple(f"pcf_{int(a)}_{int(b)}" for a, b in PCF_BINS_NM) + ("gap_cv", "nn_along_nm", "nn_surface_nm")
 MARK_METRICS = ("nn_corr_log_volume", "nn_corr_length", "volume_vs_u")
-ALL_METRICS = TRUNK_METRICS + PLACEMENT_METRICS + SPATIAL_METRICS + MARK_METRICS
+ALL_METRICS = TRUNK_METRICS + GEOMETRY_TRUNK_METRICS + PLACEMENT_METRICS + SPATIAL_METRICS + MARK_METRICS
 
 METRIC_INFO: Dict[str, Dict[str, Any]] = {
     "radius_median_nm": {"name": "Медианный радиус", "unit": "мкм", "factor": 1e-3, "about": "медиана радиуса ствола вдоль ветви", "module": "T"},
@@ -48,6 +51,8 @@ METRIC_INFO: Dict[str, Dict[str, Any]] = {
     "ellipse_ratio": {"name": "Сплюснутость сечения b/a", "unit": "", "factor": 1.0, "about": "медианное отношение полуосей эллипса сечения", "module": "T"},
     "tortuosity": {"name": "Извилистость", "unit": "", "factor": 1.0, "about": "длина линии / расстояние между концами", "module": "T"},
     "kappa_rms": {"name": "Среднеквадратичный изгиб", "unit": "мкм⁻¹", "factor": 1e3, "about": "rms кривизны центральной линии", "module": "T"},
+    "radius_cv": {"name": "Разброс радиуса (CV)", "unit": "", "factor": 1.0, "about": "sd / среднее радиуса вдоль ветви", "module": "T"},
+    "kappa_autocorr": {"diff": "abs", "name": "Автокорреляция изгиба, 1 мкм", "unit": "", "factor": 1.0, "about": "корреляция κ1 на лаге 1 мкм", "module": "T"},
     "length_nm": {"name": "Длина ветви", "unit": "мкм", "factor": 1e-3, "about": "длина центральной линии объединённой ветви", "module": "T"},
     "density_per_um": {"name": "Плотность шипиков", "unit": "мкм⁻¹", "factor": 1.0, "about": "шипиков на микрометр длины", "module": "P"},
     "spines_per_branch": {"name": "Число шипиков на ветвь", "unit": "", "factor": 1.0, "about": "медиана по ветвям", "module": "P"},
@@ -58,6 +63,7 @@ METRIC_INFO: Dict[str, Dict[str, Any]] = {
     "pcf_2000_4000": {"diff": "abs", "name": "g(r), 2–4 мкм", "unit": "", "factor": 1.0, "about": "парная корреляция положений вдоль ветви", "module": "P"},
     "gap_cv": {"diff": "abs", "name": "Вариация интервалов (CV)", "unit": "", "factor": 1.0, "about": "1 — случайно, < 1 — регулярнее случайного", "module": "P"},
     "nn_along_nm": {"name": "До соседа вдоль ветви", "unit": "мкм", "factor": 1e-3, "about": "медиана по шипикам группы", "module": "P"},
+    "nn_surface_nm": {"name": "До соседа по поверхности", "unit": "мкм", "factor": 1e-3, "about": "медиана по шипикам группы; метрика √(Δs² + (r̄Δθ)²)", "module": "P"},
     "nn_corr_log_volume": {"diff": "abs", "name": "Корреляция объёма соседей", "unit": "", "factor": 1.0, "about": "соседние шипики похожи по объёму (за вычетом среднего по ветви; превышение над перестановкой объёмов внутри ветви, 0 — нет сходства)", "module": "P"},
     "nn_corr_length": {"diff": "abs", "name": "Корреляция длины соседей", "unit": "", "factor": 1.0, "about": "соседние шипики похожи по длине (за вычетом среднего по ветви; превышение над перестановкой длин внутри ветви, 0 — нет сходства)", "module": "P"},
     "volume_vs_u": {"diff": "abs", "name": "Объём и положение u", "unit": "", "factor": 1.0, "about": "корреляция Спирмена log объёма с u (проксимально → дистально)", "module": "P"},
@@ -90,7 +96,8 @@ def group_spatial_stats(spines: pd.DataFrame, lengths: Dict[Any, float], *, min_
     if spines.empty:
         return out
     obs = np.zeros(len(PCF_BINS_NM))
-    gaps, nn = [], []
+    gaps, nn, nn_surf = [], [], []
+    has_surface = "theta" in spines.columns and "radius_at_s" in spines.columns
     pair_a = {"log_volume": [], "length": []}
     pair_b = {"log_volume": [], "length": []}
     null_a = {"log_volume": [], "length": []}
@@ -114,6 +121,16 @@ def group_spatial_stats(spines: pd.DataFrame, lengths: Dict[Any, float], *, min_
             np.fill_diagonal(dist, np.inf)
             j = dist.argmin(axis=1)
             nn.extend(dist[np.arange(n), j].tolist())
+            if has_surface:
+                th = gs["theta"].to_numpy(float)
+                rr = gs["radius_at_s"].to_numpy(float)
+                ok = np.isfinite(th) & np.isfinite(rr)
+                if ok.sum() >= 2:
+                    rm = 0.5 * (rr[ok][:, None] + rr[ok][None, :])
+                    dth = (th[ok][:, None] - th[ok][None, :] + np.pi) % (2.0 * np.pi) - np.pi
+                    ds = np.sqrt((ss[ok][:, None] - ss[ok][None, :]) ** 2 + (rm * dth) ** 2)
+                    np.fill_diagonal(ds, np.inf)
+                    nn_surf.extend(ds.min(axis=1).tolist())
             for mark in pair_a:
                 if mark in gs.columns:
                     v = gs[mark].to_numpy(float)
@@ -136,6 +153,8 @@ def group_spatial_stats(spines: pd.DataFrame, lengths: Dict[Any, float], *, min_
         out["gap_cv"] = float(gaps.std() / gaps.mean()) if gaps.mean() > 0 else float("nan")
     if len(nn) >= min_pairs:
         out["nn_along_nm"] = float(np.median(nn))
+    if len(nn_surf) >= min_pairs:
+        out["nn_surface_nm"] = float(np.median(nn_surf))
     for mark, key in (("log_volume", "nn_corr_log_volume"), ("length", "nn_corr_length")):
         observed = _corr(np.asarray(pair_a[mark]), np.asarray(pair_b[mark]), min_pairs)
         null = _corr(np.asarray(null_a[mark]), np.asarray(null_b[mark]), min_pairs) if n_null else 0.0
@@ -156,6 +175,27 @@ def branch_metric_table(branches: pd.DataFrame) -> pd.DataFrame:
     b["ellipse_ratio"] = b.get("ellipse_ratio_median", pd.Series(np.nan, index=b.index))
     b["density_per_um"] = b["n_spines"] / (b["length_nm"] / 1000.0)
     b["empty"] = (b["n_spines"] == 0).astype(float)
+    return b
+
+
+def add_trunk_functionals(branches: pd.DataFrame, pack, *, dataset: Optional[str] = None) -> pd.DataFrame:
+    """Adds ``radius_cv`` and ``kappa_autocorr`` (``GEOMETRY_TRUNK_METRICS``) to the rows of ``branches`` whose geometry is in
+    ``pack`` (``branch_data.GeometryPack`` / ``MultiPack``; keys ``branch_data.key_series``), NaN for the others. Same
+    definitions as the T0 evaluation (``branch_assembly.evaluate.trunk_functionals``): coefficient of variation of the radius
+    along the node grid and the lag-1 um autocorrelation of kappa1."""
+    from .branch_assembly.evaluate import trunk_functionals
+    from .branch_data import key_series, trunk_record
+
+    b = branches.copy()
+    if dataset is not None and "dataset" not in b.columns:
+        b["dataset"] = dataset
+    keys = key_series(b)
+    cv, ac = np.full(len(b), np.nan), np.full(len(b), np.nan)
+    for i, key in enumerate(keys):
+        if key in pack:
+            f = trunk_functionals(trunk_record(pack.get(key)))
+            cv[i], ac[i] = f["radius_cv"], f["kappa_autocorr_1um"]
+    b["radius_cv"], b["kappa_autocorr"] = cv, ac
     return b
 
 
@@ -207,7 +247,10 @@ def group_table(branches: pd.DataFrame, spines: pd.DataFrame, *, min_branches: i
         gp = g[g["train_eligible_P"].astype(bool)]
         row["n_branches"] = int(len(g))
         for m, col in (("radius_median_nm", "radius_median_nm"), ("radius_ratio", "radius_ratio"), ("ellipse_ratio", "ellipse_ratio"),
-                       ("tortuosity", "tortuosity"), ("kappa_rms", "kappa_rms"), ("length_nm", "length_nm")):
+                       ("tortuosity", "tortuosity"), ("kappa_rms", "kappa_rms"), ("length_nm", "length_nm")) + tuple((m, m) for m in GEOMETRY_TRUNK_METRICS):
+            if col not in gt.columns:
+                row[m] = float("nan")
+                continue
             row[m] = float(gt[col].median()) if len(gt) >= min_branches else float("nan")
         row["density_per_um"] = float(gp["density_per_um"].median()) if len(gp) >= min_branches else float("nan")
         row["spines_per_branch"] = float(gp["n_spines"].median()) if len(gp) >= min_branches else float("nan")

@@ -999,12 +999,37 @@ V4_NAME = "Условная MoGen (организм, бинарный тип к�
 MODEL_NAMES = {"v3": V3_NAME, "v4": V4_NAME, "A": "MoGen (без условий)", "vae_flow": "VAE с нормализующим потоком"}
 
 
-def _marginals(real: pd.DataFrame, gen: pd.DataFrame, floor: Optional[pd.DataFrame], name: str, path: Path, title: str) -> None:
-    """Densities of the 11 morphometrics: real (grey), real after the generator's reconstruction chain (dashed), one model."""
+def _fmt_p(v: float) -> str:
+    return "—" if not np.isfinite(v) else ("< 0,001" if v < 0.001 else f"{v:.3f}".replace(".", ","))
+
+
+def ks_panel_notes(ks_csv: Optional[Path]) -> Dict[str, str]:
+    """``ks_<set>.csv`` of ks_spine_models.py (chain AU) -> {metric: two lines for the panel title}: p and q (BH over the 11
+    metrics) of the neuron-level KS of the model against the real spines and of the real spines after the chain (floor)
+    against the real spines. Nothing is recomputed here."""
+    if ks_csv is None or not Path(ks_csv).exists():
+        return {}
+    t = pd.read_csv(ks_csv)
+    out = {}
+    for r in t.to_dict("records"):
+        lines = []
+        for key, lab in (("model_vs_real", "Модель"), ("floor_vs_real", "Постобработка")):
+            if f"{key}_p" in r and np.isfinite(r[f"{key}_p"]):
+                star = " *" if bool(r.get(f"{key}_significant", False)) else ""
+                lines.append(f"{lab}: КС p {_fmt_p(r[f'{key}_p'])}, q {_fmt_p(r[f'{key}_q'])}{star}")
+        out[r["metric"]] = "\n".join(lines)
+    return out
+
+
+def _marginals(real: pd.DataFrame, gen: pd.DataFrame, floor: Optional[pd.DataFrame], name: str, path: Path, title: str,
+               ks_csv: Optional[Path] = None) -> None:
+    """Densities of the 11 morphometrics: real (grey), real after the generator's reconstruction chain (dashed), one model.
+    ``ks_csv``: the neuron-level KS table of the same sets (chain AU) -> p and q under every panel title."""
     from src.neuron_model import quality_report as qr
 
     cap = lambda t: t[:1].upper() + t[1:]
-    labels = {m: cap(t) for m, t in qr.S_LABELS.items()}
+    notes = ks_panel_notes(ks_csv)
+    labels = {m: cap(t) + (f"\n{notes[m]}" if m in notes else "") for m, t in qr.S_LABELS.items()}
     log_cols = [m for m in qr.S_METRICS if m not in ("OpenAngle", "CVD", "ConvexHullRatio")]
     qr.distribution_grid(real, {name: gen}, floor, labels, path, "hist", log_cols, title,
                          scale={m: f for m, (f, _) in qr.S_DISPLAY.items()}, labels={"real": "Реальные", "floor": "Реальные после постобработки"})
@@ -1012,7 +1037,7 @@ def _marginals(real: pd.DataFrame, gen: pd.DataFrame, floor: Optional[pd.DataFra
 
 
 def fig_a13_s_marginals(out: Path, evaluation: Path, model: str = "mogen_v3", name: str = V3_NAME, floor: str = "real_poisson",
-                        file_name: str = "r15_s_marginals_mogen.png") -> None:
+                        file_name: str = "r15_s_marginals_mogen.png", ks_csv: Optional[Path] = None) -> None:
     """Slide version of ``s_marginals.png`` of the quality report from an ``evaluate_generators`` run: real spines of the
     evaluation neurons, the same real spines after the reconstruction chain of the model (``floor``: real_poisson for MoGen,
     real_mc for the VAE) and ONE model."""
@@ -1026,7 +1051,10 @@ def fig_a13_s_marginals(out: Path, evaluation: Path, model: str = "mogen_v3", na
         return
     if floor not in sets:
         print(f"[figures] a13: no floor {floor} in {pp}, drawn without it")
-    _marginals(real, sets[model], sets.get(floor), name, Path(out) / file_name, "Морфометрики шипиков: реальные против сгенерированных")
+    title = "Морфометрики шипиков: реальные против сгенерированных"
+    if ks_csv is not None:
+        title += f" ({real['spine_key'].map(qr._neuron).nunique()} проверочных нейронов; КС с нейроном как единицей, * — q < 0,05)"
+    _marginals(real, sets[model], sets.get(floor), name, Path(out) / file_name, title, ks_csv=ks_csv)
 
 
 def fig_a14_species_marginals(out: Path, report: Path, name: str = V4_NAME, label: str = "v4-pw8", floor_label: str = "real-pw8val",
@@ -1289,12 +1317,13 @@ def main() -> None:
     parser.add_argument("--s-marginals-name", default="v3", help="legend name of the model: a key of MODEL_NAMES (v3, v4, A, vae_flow) or the text")
     parser.add_argument("--s-marginals-floor", default="real_poisson", help="real spines through the model's chain: real_poisson (MoGen) / real_mc (VAE)")
     parser.add_argument("--s-marginals-file", default="r15_s_marginals_mogen.png")
+    parser.add_argument("--s-marginals-ks", type=Path, help="ks_<model>.csv of ks_spine_models.py (chain AU): KS p and q under every panel")
     parser.add_argument("--species-marginals", type=Path, metavar="REPORT", help="compare_species_generation report of v4 (r16, needs the stage-8 tables)")
     args = parser.parse_args()
 
     if args.s_marginals:
         fig_a13_s_marginals(args.out, args.s_marginals, args.s_marginals_model, MODEL_NAMES.get(args.s_marginals_name, args.s_marginals_name),
-                            args.s_marginals_floor, args.s_marginals_file)
+                            args.s_marginals_floor, args.s_marginals_file, args.s_marginals_ks)
     if args.species_marginals:
         fig_a14_species_marginals(args.out, args.species_marginals)
     if args.conditional_logs:

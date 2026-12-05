@@ -252,3 +252,41 @@ def test_page_keeps_stub_without_generated_tables(tmp_path):
     write_tables(tmp_path, n_perm=200)
     html = build_report(tmp_path).read_text(encoding="utf-8")
     assert "sec-generated" in html and "Таблиц сгенерированных наборов в этой папке нет" in html and re.search(r'"generated":\s*null', html)
+
+
+def test_two_seeds_are_pooled_into_one_set(tmp_path, monkeypatch):
+    """--generated-tp DIR1+DIR2: two seeds of the same models are one set (request ids offset, every generated branch kept);
+    sets of different models are refused, as are two sets of the same seed."""
+    f1, meta, rows, trunks, spines = _tp_world(tmp_path / "a", seed=0)
+    f2 = _tp_world(tmp_path / "b", seed=0)[0]   # same sources, generation redrawn below
+    info = {"mode": "generated", "p0_run": "P0", "t0_run": "T0", "t0_model": "parabola_mix", "bundle": "p1b2_bundle.json", "counts": "model",
+            "split": "val", "dataset": "minnie65"}
+    (f1 / "generation_info.json").write_text(json.dumps({**info, "seed": 1}), encoding="utf-8")
+    (f2 / "generation_info.json").write_text(json.dumps({**info, "seed": 2}), encoding="utf-8")
+    monkeypatch.setattr(gen, "source_branch_data", lambda p0_run, needed: (rows, trunks, spines))
+    import src.neuron_model.metadata as md
+    monkeypatch.setattr(md, "load_metadata_tables", lambda root, comp=None: meta)
+    one, i1 = gen.load_generated_tp(f1, tmp_path, min_branches=3)
+    both, i2 = gen.load_generated_tp([f1, f2], tmp_path, min_branches=3)
+    n = len(load_tp_set(f1)[1])
+    assert i1["n_branches"] == n and i2["n_branches"] == 2 * n and i2["seeds"] == [1, 2] and i2["n_source_branches"] == n
+    g1, g2 = one[one["dataset"] == "generated"], both[both["dataset"] == "generated"]
+    # same units; every unit has twice the generated branches
+    assert set(g1["unit_id"]) == set(g2["unit_id"])
+    assert (g2.groupby("unit_id")["n_branches"].sum() == 2 * g1.groupby("unit_id")["n_branches"].sum()).all()
+    # the real side: each source twice -> the same per-unit medians
+    r1 = one[one["dataset"] == "real"].set_index(["unit_id", "group"]).sort_index()["radius_median_nm"]
+    r2 = both[both["dataset"] == "real"].set_index(["unit_id", "group"]).sort_index()["radius_median_nm"]
+    assert np.allclose(r1.to_numpy(), r2.to_numpy())
+    (f2 / "generation_info.json").write_text(json.dumps({**info, "seed": 2, "t0_run": "other"}), encoding="utf-8")
+    try:
+        gen.load_generated_tp([f1, f2], tmp_path)
+        raise AssertionError("different models must not be pooled")
+    except ValueError as e:
+        assert "t0_run" in str(e)
+    (f2 / "generation_info.json").write_text(json.dumps({**info, "seed": 1}), encoding="utf-8")
+    try:
+        gen.load_generated_tp([f1, f2], tmp_path)
+        raise AssertionError("two sets of one seed must not be pooled")
+    except ValueError as e:
+        assert "seeds" in str(e)

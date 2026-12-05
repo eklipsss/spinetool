@@ -35,6 +35,7 @@ def generate_point_clouds(
     guidance: float = 1.0,
     log=None,
     noise_scale: float = 1.0,
+    sample_indices=None,
 ) -> np.ndarray:
     """``[n_samples, n_points, 3]`` in PHYSICAL units (model output / coord_scale).
 
@@ -45,18 +46,30 @@ def generate_point_clouds(
     ``guidance``: classifier-free guidance weight (1 = plain conditional sampling).
     ``noise_scale``: standard deviation of the starting noise (1 = as in training; < 1 = "temperature" below one, a
     diagnostic of whether the spread of the samples comes from the start of the flow).
+    ``cond`` may also be [n_samples, cond_dim]: one condition per sample (spine twins, one condition per real spine).
+    ``sample_indices``: the noise index of every sample (default 0..n-1); twins use their global index, so a twin's noise does
+    not depend on how the list is cut into calls.
     """
     import torch
 
     out = []
     model.eval()
+    noise_ids = list(range(n_samples)) if sample_indices is None else [int(i) for i in sample_indices]
+    if len(noise_ids) != n_samples:
+        raise ValueError("sample_indices must have n_samples entries")
+    cond_arr = None if cond is None else np.asarray(cond, dtype=np.float32)
+    if cond_arr is not None and cond_arr.ndim == 2 and len(cond_arr) != n_samples:
+        raise ValueError("a per-sample cond needs n_samples rows")
     for start in range(0, n_samples, batch_size):
         idx = range(start, min(start + batch_size, n_samples))
-        noise = torch.stack([torch.randn(n_points, 3, generator=torch.Generator().manual_seed(seed * 1_000_003 + i)) for i in idx]).to(device) * float(noise_scale)
+        noise = torch.stack([torch.randn(n_points, 3, generator=torch.Generator().manual_seed(seed * 1_000_003 + noise_ids[i])) for i in idx]).to(device) * float(noise_scale)
         batch_cond = None
-        if cond is not None:
-            vec = torch.as_tensor(np.asarray(cond, dtype=np.float32)).reshape(1, -1).to(device)
-            batch_cond = vec.expand(len(idx), -1).contiguous()
+        if cond_arr is not None:
+            if cond_arr.ndim == 2:
+                batch_cond = torch.as_tensor(cond_arr[idx.start:idx.stop]).to(device)
+            else:
+                vec = torch.as_tensor(cond_arr).reshape(1, -1).to(device)
+                batch_cond = vec.expand(len(idx), -1).contiguous()
         points = sample_midpoint(model, noise, n_steps=n_steps, schedule=schedule, cond=batch_cond, guidance=guidance)
         out.append((points / coord_scale).cpu().numpy())
         if log is not None:

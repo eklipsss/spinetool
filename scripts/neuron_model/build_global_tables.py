@@ -19,7 +19,8 @@ real reference = the source branches, read through the P0 run of the set as eval
 ``--generated-spines <conditional-report folder | generated_metrics.parquet>[@<name>]`` (repeatable; S, real reference = the
 --spines table of --generated-reference, optionally only the neurons of --generated-reference-split). ``--add-to <global-tables
 folder>`` writes ONLY the section-4 tables into an existing folder (inputs from its run_info.json), without recomputing sections
-0-3. Tables: generated_sets, generated_{results,comparisons,reproduction,reproduction_summary,equivalence,equivalence_summary}_{spine,branch}.
+0-3. ``--generated-tp DIR1+DIR2@NAME`` pools sets of the same models with different seeds into ONE set (tests run once on the
+union; 2026-12-03). Tables: generated_sets, generated_{results,comparisons,reproduction,reproduction_summary,equivalence,equivalence_summary}_{spine,branch}.
 
     python scripts/neuron_model/build_global_tables.py --add-to runs\analysis\neuron-model\<time>_global-tables ^
         --generated-tp runs\analysis\neuron-model\tp_generation\<time>_generated_seed1@T0+P1b2 ^
@@ -87,7 +88,8 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", type=Path)
     g = ap.add_argument_group("section 4: generated sets")
-    g.add_argument("--generated-tp", action="append", default=[], metavar="DIR[@NAME]", help="generate_tp.py output folder (repeatable)")
+    g.add_argument("--generated-tp", action="append", default=[], metavar="DIR[+DIR...][@NAME]",
+                   help="generate_tp.py output folder (repeatable); DIR1+DIR2 = one set pooled over generation seeds (same models)")
     g.add_argument("--generated-spines", action="append", default=[], metavar="TABLE[@NAME]",
                    help="conditional-report folder or its generated_metrics.parquet (repeatable; every label inside = one set)")
     g.add_argument("--generated-reference", default="minnie65", help="dataset of the real reference of the generated spines (must be in --spines)")
@@ -227,8 +229,10 @@ def generated_section(args, spines, comp) -> dict:
                                                    "reference_split": args.generated_reference_split}, "spine")
     for item in args.generated_tp:
         path, name = _named(item)
+        # DIR1+DIR2+...: one pooled set (same models, different seeds; global_report/generated.load_generated_tp)
+        paths = [Path(x) for x in str(path).split("+")] if "+" in str(path) else path
         # the compartment table of the source dataset (--compartment-table), as for the real groups of section 3
-        frame, info = gen.load_generated_tp(path, args.metadata_root, label=name or path.name, compartment_table={gen_kind(k): v for k, v in comp.items()},
+        frame, info = gen.load_generated_tp(paths, args.metadata_root, label=name or (path.name if not isinstance(paths, list) else None), compartment_table={gen_kind(k): v for k, v in comp.items()},
                                             min_branches=args.generated_min_branches, thin=not args.no_position_thinning, seed=args.seed)
         metrics = [m for m in gen.TP_METRICS if m in frame.columns]
         abs_metrics = [m for m in metrics if METRIC_INFO.get(m, {}).get("diff") == "abs"]

@@ -27,6 +27,7 @@ rem   prep   AX0-AX4 only (generation, assembly, export, label agreement; CPU an
 rem   real   AX3-AX4 only (the NAS part again; 2026-12-01 the prep run met the NAS offline and exported 0 neurons)
 rem   agree  AX4 only (2026-12-02: AX4 of the real run failed on branches without spines_neurd/, fixed in samples.load_sample)
 rem   train  AX5-AX7 only (reuses the samples of a previous prep / real run; stops if the real index is empty)
+rem   denspine  AX7 only (2026-12-05: AX7 of the train run failed on a broken index left by the earlier full-disk run)
 rem   (none) everything
 rem Log: scripts\neuron_model\overnight\2026-12-01_AX_spine-segmentation-pilot.bat prep > logs_AX_prep.txt 2>&1
 rem      scripts\neuron_model\overnight\2026-12-01_AX_spine-segmentation-pilot.bat train > logs_AX_train.txt 2>&1
@@ -65,6 +66,7 @@ if /i "%MODE%"=="train" (
   if errorlevel 1 (echo EMPTY real samples %REAL%: run this chain with the argument real ^(NAS online^) & goto :end)
   goto :ax5
 )
+if /i "%MODE%"=="denspine" goto :ax6
 set T0N=
 for /f "delims=" %%d in ('dir /b /ad /o-n %RUNS%\*_t0-neuron 2^>nul') do (if not defined T0N set T0N=%RUNS%\%%d)
 if not defined T0N (echo NO T0 run with the neuron effect & goto :end)
@@ -140,6 +142,7 @@ for %%n in (r10 s s2r10) do (
     echo run %%n: !R!
   )
 )
+if /i "%MODE%"=="denspine" goto :ax7
 echo ===== [AX6] evaluation of the last checkpoints on all val branches with spines ===== %date% %time%
 python scripts\neuron_model\evaluate_spine_segmentation.py --index %REAL% --split val --min-spines 1 !PRED! ^
   --pair s2r10:r10 --pair s:r10 --pair r10:spines --pair s2r10:spines --pair s:neurd --operator-cache %OPS% --out %SEG%\evaluation_val
@@ -147,10 +150,23 @@ echo ===== [AX6b] the same on the val branches that carry VORTEX synapses (any n
 python scripts\neuron_model\evaluate_spine_segmentation.py --index %REAL% --split val --synapse-only !PRED! ^
   --pair s2r10:r10 --pair s:r10 --pair r10:spines --pair s2r10:spines --operator-cache %OPS% --out %SEG%\evaluation_val_synapses
 
+:ax7
 echo ===== [AX7] external test DenSpineEM (manual labels; M50 Kasthuri + M10 early MICrONS; H10 = H01, left out) ===== %date% %time%
 set DS=D:\LipsEkaterina\data\denspine
 if not exist %DS%\mouse_1000000_10000 python scripts\neuron_model\export_denspine_samples.py --download --root %DS% --parts seg_den mouse
-if not exist %SAMPLES%\index_denspine.parquet python scripts\neuron_model\export_denspine_samples.py --root %DS% --parts seg_den mouse --remesh-edge-nm 95 --out %SAMPLES%
+rem 2026-12-05: a broken 4-byte index_denspine.parquet left by the run that met the full disk made the export step skip and the
+rem evaluation fail; an index without any sample is moved to trash\ (timestamped) and the export runs again
+set IDX=%SAMPLES%\index_denspine.parquet
+if exist %IDX% (
+  python -c "import sys, pandas as pd; sys.exit(0 if len(pd.read_parquet(sys.argv[1])) else 1)" %IDX% 2>nul
+  if errorlevel 1 (
+    if not exist %REPO%\trash mkdir %REPO%\trash
+    for /f %%t in ('python -c "import time; print(time.strftime('%%Y%%m%%d-%%H%%M%%S'))"') do move %IDX% %REPO%\trash\%%t_index_denspine.parquet
+    echo broken DenSpineEM index moved to trash
+  )
+)
+if not exist %IDX% python scripts\neuron_model\export_denspine_samples.py --root %DS% --parts seg_den mouse --remesh-edge-nm 95 --out %SAMPLES%
+if not exist %IDX% (echo DENSPINE EXPORT FAILED & goto :end)
 if defined PREDM python scripts\neuron_model\evaluate_spine_segmentation.py --index %SAMPLES%\index_denspine.parquet --split test !PREDM! ^
   --reference vertex_label points --pair s2r10:r10 --pair s:r10 --operator-cache %OPS% --out %SEG%\evaluation_denspine
 

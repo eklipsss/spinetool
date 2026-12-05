@@ -120,8 +120,12 @@ def tidy_spines(raw: pd.DataFrame, kind: str, meta: Dict[str, Any], metrics: Seq
 
 
 def load_spine_frame(kind: str, table_path: Path, metadata_root: Path, *, compartment_table: Optional[Path] = None,
-                     metrics: Optional[Sequence[str]] = None, exclude_groups: Sequence[str] = ("Wt_old",)) -> pd.DataFrame:
-    """Stage-8 morphometrics table (``morphometrics.parquet`` + parts) -> tidy spine frame of one dataset."""
+                     metrics: Optional[Sequence[str]] = None, exclude_groups: Sequence[str] = ("Wt_old",),
+                     neurons: Optional[Sequence[str]] = None, exclude_keys: Sequence[Path] = ()) -> pd.DataFrame:
+    """Stage-8 morphometrics table (``morphometrics.parquet`` + parts) -> tidy spine frame of one dataset.
+    ``neurons``: raw neuron ids to keep (e.g. the train part of a split). ``exclude_keys``: parquet files with a ``spine_key``
+    column (dataset/neuron/limb/branch/spine, as in ``scripts/neuron_model/detached_spine_keys.py``) of spines to leave out,
+    e.g. the H01 spines without a neck (matched exactly as in ``morphology_by_condition.load_spines``)."""
     import pyarrow.parquet as pq
 
     kind = dataset_kind(kind)
@@ -143,6 +147,13 @@ def load_spine_frame(kind: str, table_path: Path, metadata_root: Path, *, compar
         raw = raw[raw["status"].astype(str) == "success"]
     if "dataset" in raw.columns:
         raw = raw[raw["dataset"].astype(str).map(dataset_kind) == kind]
+    if neurons is not None:
+        raw = raw[raw["neuron_id"].astype(str).isin({str(n) for n in neurons})]
+    drop = set()
+    for path in exclude_keys or ():
+        drop |= set(pd.read_parquet(path, columns=["spine_key"])["spine_key"].astype(str))
+    if drop and all(k in raw.columns for k in SPINE_KEYS):
+        raw = raw[~raw[SPINE_KEYS].astype(str).agg("/".join, axis=1).isin(drop)]
     meta = load_metadata_tables(Path(metadata_root), compartment_table)
     return tidy_spines(raw, kind, meta, metrics, exclude_groups=exclude_groups)
 
@@ -198,10 +209,13 @@ def read_table_with_parts(path: Path, columns: Sequence[str]) -> pd.DataFrame:
 
 
 def load_branch_groups(kind: str, branches_root: Path, metadata_root: Path, *, compartment_table: Optional[Path] = None,
-                       min_branches: Optional[int] = None, min_pairs: int = 30, morphometrics_table: Optional[Path] = None) -> pd.DataFrame:
+                       min_branches: Optional[int] = None, min_pairs: int = 30, morphometrics_table: Optional[Path] = None,
+                       pack_dir: Optional[Path] = None, neurons: Optional[Sequence[str]] = None) -> pd.DataFrame:
     """``branches.parquet`` + ``branch_spines.parquet`` of a branch-preprocessing output -> tidy group frame. With the stage-8
     ``morphometrics_table`` of the same dataset the mark metrics (neighbour similarity of volume / length, volume vs u) are
-    computed too; without it they stay NaN."""
+    computed too; without it they stay NaN. ``pack_dir``: local geometry pack of this root (``branch_data.build_geometry_pack``,
+    built if missing, reused otherwise) -> the radius CV and the bending autocorrelation (``GEOMETRY_TRUNK_METRICS``).
+    ``neurons``: raw neuron ids to keep (e.g. the train part of a split), applied before any computation."""
     import pyarrow.parquet as pq
 
     kind = dataset_kind(kind)
@@ -213,9 +227,27 @@ def load_branch_groups(kind: str, branches_root: Path, metadata_root: Path, *, c
 
     branches = read("branches.parquet", ["dataset", "neuron_id", "limb_id", "merged_branch_id", "status", "length_nm", "radius_median_nm",
                                          "radius_proximal_nm", "radius_distal_nm", "ellipse_ratio_median", "tortuosity", "kappa_rms",
-                                         "n_spines", "train_eligible_T", "train_eligible_P"])
-    spines = read("branch_spines.parquet", ["neuron_id", "limb_id", "merged_branch_id", "original_branch_id", "spine_id", "status", "has_position", "s", "u"])
+                                         "n_spines", "train_eligible_T", "train_eligible_P", "config_hash"])
+    spines = read("branch_spines.parquet", ["neuron_id", "limb_id", "merged_branch_id", "original_branch_id", "spine_id", "status", "has_position", "s", "u",
+                                            "theta", "radius_at_s"])
     spines = spines[(spines["status"].astype(str) == "valid") & spines["has_position"].astype(bool)]
+    if pack_dir is not None:
+        from ..branch_data import build_geometry_pack
+        from ..branch_statistics import add_trunk_functionals
+
+        # the same branch set as branch_data.prepare_training_data (status ok, eligible for T or P, ALL splits): an existing pack
+        # of the T0 / P0 runs of this root is reused as is
+        usable = branches[(branches["status"].astype(str) == "ok") & (branches["train_eligible_T"].fillna(False).astype(bool)
+                                                                       | branches["train_eligible_P"].fillna(False).astype(bool))]
+        if "dataset" not in usable.columns:
+            usable = usable.assign(dataset=kind)
+        pack = build_geometry_pack(root, usable, Path(pack_dir))
+        branches = add_trunk_functionals(branches, pack, dataset=kind)
+        print(f"[global] {kind}: trunk functionals from the geometry pack for {branches['radius_cv'].notna().mean():.1%} of the branches", flush=True)
+    if neurons is not None:
+        keep = {str(n) for n in neurons}
+        branches = branches[branches["neuron_id"].astype(str).isin(keep)]
+        spines = spines[spines["neuron_id"].astype(str).isin(keep)]
     if morphometrics_table is not None:
         from ..branch_statistics import join_spine_morphometrics
 

@@ -1,0 +1,48 @@
+# Unified evaluation protocol, version 2 (docs/neuron-model/specs/evaluation-protocol-v2-draft.md).
+# Stage 0 (scripts/neuron_model/freeze_protocol_data.py) and stage 1-2 (scripts/neuron_model/build_effect_table.py) read this file.
+# Values marked OPEN are proposals of the draft (section 7) until the user decides; change them HERE before the first real run,
+# and do not change them after looking at the results.
+
+version: 2
+
+# stage 1 runs on this part of the split only (decision 1, 2026-12-03)
+split_part: train
+
+# metric lists, fixed in advance (section 2 of the draft); the length of a branch is a condition of T, not a metric
+metrics:
+  S: [Length, Volume, Area, ConvexHullVolume, ConvexHullRatio, JunctionArea, OpenAngle, CVD, AverageDistance, LengthVolumeRatio, LengthAreaRatio]
+  T: [radius_median_nm, radius_ratio, radius_cv, tortuosity, kappa_rms, kappa_autocorr]
+  P: [density_per_um, spines_per_branch, share_empty, pcf_0_500, pcf_500_1000, pcf_1000_2000, pcf_2000_4000, gap_cv, nn_along_nm, nn_surface_nm]
+
+# factors of stage 1 (names of global_report.factors.FACTORS); "dataset" is descriptive (confounded), it is still tested so
+# that the condition rule can use it: a model trained on two datasets must know the dataset whenever the data differ
+factors: [cell_type_binary, cell_type, compartment, dataset]
+
+# practical thresholds (decision 2, OPEN): relative difference of the medians for size-like metrics, absolute difference for
+# shares, g(r) and the other metrics marked "diff: abs" (branch_statistics.METRIC_INFO)
+thresholds:
+  relative: 0.05
+  absolute:
+    share_empty: 0.05
+    pcf_0_500: 0.10
+    pcf_500_1000: 0.10
+    pcf_1000_2000: 0.10
+    pcf_2000_4000: 0.10
+    gap_cv: 0.05            # OPEN, not in the draft: CV of the gaps is ~1 (Poisson)
+    kappa_autocorr: 0.05    # OPEN, not in the draft: autocorrelation of the bending at 1 um, 0.2-0.6 in the data
+
+# which factors are known when the module generates (a factor unknown at generation cannot be a condition)
+known_at_generation:
+  S: [cell_type_binary, cell_type, compartment, dataset]
+  T: [cell_type_binary, cell_type, compartment, dataset]
+  P: [cell_type_binary, cell_type, compartment, dataset]
+
+statistics:
+  alpha: 0.05
+  power: 0.8
+  min_neurons: 10            # units per level of a comparison (detailed types with fewer train neurons are not tested)
+  min_spines: 20             # spines of a neuron (S level)
+  min_branches: 10           # branches of a (neuron, compartment) group (T / P medians)
+  n_permutations: 10000
+  n_boot: 2000
+  seed: 0

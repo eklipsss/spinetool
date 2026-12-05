@@ -159,41 +159,91 @@ def tidy_generated_tp(raw: Dict[str, Any], meta: Dict[str, Any], *, label: str, 
     return out
 
 
-def load_generated_tp(tp_dir: Path, metadata_root: Path, *, label: Optional[str] = None, compartment_table=None,
-                      min_branches: int = 5, min_pairs: int = 30, thin: bool = True, seed: int = 0) -> Tuple[pd.DataFrame, Dict[str, Any]]:
-    """A ``generate_tp.py`` folder -> (tidy frame of both sides, info). The source tables and the geometry pack come from the P0
-    run of the set (``generation_info.json`` -> ``p0_run`` -> ``data.branches_root`` / ``data.pack_dir``: local disk, no NAS),
-    exactly as ``evaluate_assembled_branches.py``. Windows only in practice (needs the pack). ``compartment_table``: a path or
-    ``{dataset kind: path}`` (the entry of the set's source dataset is used)."""
-    from ..branch_assembly import load_tp_set
+POOL_KEYS = ("mode", "p0_run", "t0_run", "t0_model", "bundle", "counts", "t0_neuron", "split", "dataset")
+
+
+def _pool_signature(gi: Dict[str, Any]) -> Dict[str, Any]:
+    """What must be identical for two generate_tp.py sets to be pooled: the same models and the same request rule."""
+    return {k: gi.get(k) for k in POOL_KEYS}
+
+
+def source_branch_data(p0_run: Path, needed) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]], Dict[str, pd.DataFrame]]:
+    """Table rows, trunk records and positioned valid spines of the source branches ``needed`` (keys), read through the P0 run of
+    the set (``data.branches_root`` / ``data.pack_dir`` / ``data.splits``)."""
     from ..branch_data import key_series, prepare_training_data, trunk_record
-    from ..metadata import load_metadata_tables
     from ..spine_generation.experiment.config import resolve_path
     from ..spine_generation.experiment.run import open_run
 
-    tp_dir = Path(tp_dir)
-    label = label or tp_dir.name
-    gi = json.loads((tp_dir / "generation_info.json").read_text(encoding="utf-8"))
-    d = open_run(Path(gi["p0_run"])).load_config()["data"]
+    d = open_run(Path(p0_run)).load_config()["data"]
     table, spines, pack = prepare_training_data(resolve_path(d["branches_root"]), resolve_path(d["pack_dir"]),
                                                 splits=resolve_path(d["splits"]) if d.get("splits") else None, io_threads=int(d["io_threads"]))
-    branches, trunks, placements = load_tp_set(tp_dir)
-    needed = set(branches["source_branch"].astype(str))
     keys = key_series(table)
     source_rows = {k: r for k, r in zip(keys, table.to_dict("records")) if k in needed}
     source_trunks = {k: trunk_record(pack.get(k)) for k in needed if k in pack}
     sp = spines[(spines["status"].astype(str) == "valid") & spines["has_position"].fillna(False).astype(bool)] if len(spines) else spines
     sp = sp[key_series(sp).isin(needed)] if len(sp) else sp
     source_spines = {k: g for k, g in sp.groupby(key_series(sp))} if len(sp) else {}
-    raw = tp_branch_tables(branches, trunks, placements, source_rows, source_trunks, source_spines, thin=thin, seed=seed)
+    return source_rows, source_trunks, source_spines
+
+
+def load_generated_tp(tp_dir, metadata_root: Path, *, label: Optional[str] = None, compartment_table=None,
+                      min_branches: int = 5, min_pairs: int = 30, thin: bool = True, seed: int = 0) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+    """A ``generate_tp.py`` folder, or a list of folders to POOL -> (tidy frame of both sides, info).
+
+    The source tables and the geometry pack come from the P0 run of the set (``generation_info.json`` -> ``p0_run`` ->
+    ``data.branches_root`` / ``data.pack_dir``: local disk, no NAS), exactly as ``evaluate_assembled_branches.py``. Windows only in
+    practice (needs the pack). ``compartment_table``: a path or ``{dataset kind: path}`` (the entry of the set's source dataset).
+
+    Pooling (2026-12-03): several sets of the SAME models and request rule (``POOL_KEYS`` of their ``generation_info.json`` equal,
+    seeds different) are one set: their raw branch / spine tables are concatenated (request ids offset, so every request stays its
+    own branch) BEFORE the per-(neuron, compartment) medians, and every test runs once on the union. This is how two generation
+    seeds are combined: averaging the counts of significant tests of two seeds has no meaning, the pooled test has the power of
+    both. A source branch drawn by both seeds enters the real side twice (as a source drawn twice by one seed): the per-unit
+    medians are those of the source branches with their multiplicity."""
+    from ..branch_assembly import load_tp_set
+    from ..metadata import load_metadata_tables
+
+    dirs = [Path(x) for x in (tp_dir if isinstance(tp_dir, (list, tuple)) else [tp_dir])]
+    label = label or "+".join(x.name for x in dirs)
+    infos = [json.loads((x / "generation_info.json").read_text(encoding="utf-8")) for x in dirs]
+    sig = _pool_signature(infos[0])
+    for x, gi in zip(dirs[1:], infos[1:]):
+        other = _pool_signature(gi)
+        if other != sig:
+            diff = {k: (sig[k], other[k]) for k in POOL_KEYS if sig[k] != other[k]}
+            raise ValueError(f"cannot pool {dirs[0].name} with {x.name}: different models or request rule {diff}")
+    seeds = [gi.get("seed") for gi in infos]
+    if len(dirs) > 1 and len(set(seeds)) < len(seeds):
+        raise ValueError(f"pooled sets must have different seeds, got {seeds}")
+    sets = [load_tp_set(x) for x in dirs]
+    needed = set().union(*(set(b["source_branch"].astype(str)) for b, _, _ in sets))
+    source_rows, source_trunks, source_spines = source_branch_data(Path(infos[0]["p0_run"]), needed)
+    raws, offset = [], 0
+    for k, (branches, trunks, placements) in enumerate(sets):
+        raw = tp_branch_tables(branches, trunks, placements, source_rows, source_trunks, source_spines, thin=thin, seed=seed + 1000 * k)
+        for name in ("generated_branches", "real_branches", "generated_spines", "real_spines"):
+            if len(raw[name]):
+                raw[name] = raw[name].assign(merged_branch_id=raw[name]["merged_branch_id"].astype(int) + offset)
+        offset += len(trunks)
+        raws.append(raw)
+    kinds = {r["kind"] for r in raws if r["kind"] is not None}
+    if len(kinds) > 1:
+        raise ValueError(f"pooled sets mix source datasets {sorted(kinds)}")
+    keep = [r["mean_keep_fraction"] for r in raws if np.isfinite(r["mean_keep_fraction"])]
+    raw = {name: pd.concat([r[name] for r in raws if len(r[name])], ignore_index=True) if any(len(r[name]) for r in raws) else raws[0][name]
+           for name in ("generated_branches", "real_branches", "generated_spines", "real_spines")}
+    raw.update(kind=next(iter(kinds)) if kinds else None, n_skipped=int(sum(r["n_skipped"] for r in raws)),
+               mean_keep_fraction=float(np.mean(keep)) if keep else float("nan"))
     if isinstance(compartment_table, dict):
         compartment_table = compartment_table.get(raw["kind"])
     meta = load_metadata_tables(Path(metadata_root), compartment_table)
     frame = tidy_generated_tp(raw, meta, label=label, min_branches=min_branches, min_pairs=min_pairs)
-    info = {"set": label, "level": "branch", "source": str(tp_dir), "source_dataset": raw["kind"], "mode": gi.get("mode"), "split": gi.get("split"),
-            "p0_run": gi.get("p0_run"), "t0_run": gi.get("t0_run"), "bundle": gi.get("bundle"), "counts": gi.get("counts"),
-            "n_branches": int(len(trunks)), "n_skipped": raw["n_skipped"], "position_thinning": bool(thin), "mean_keep_fraction": raw["mean_keep_fraction"],
-            "unit": "source neuron", "min_branches": min_branches}
+    gi = infos[0]
+    info = {"set": label, "level": "branch", "source": " + ".join(str(x) for x in dirs), "source_dataset": raw["kind"], "mode": gi.get("mode"),
+            "split": gi.get("split"), "p0_run": gi.get("p0_run"), "t0_run": gi.get("t0_run"), "bundle": gi.get("bundle"), "counts": gi.get("counts"),
+            "t0_neuron": gi.get("t0_neuron"), "sources": gi.get("sources", "random"), "seeds": seeds, "n_pooled_sets": len(dirs),
+            "n_branches": int(sum(len(t) for _, t, _ in sets)), "n_source_branches": int(len(needed)), "n_skipped": raw["n_skipped"],
+            "position_thinning": bool(thin), "mean_keep_fraction": raw["mean_keep_fraction"], "unit": "source neuron", "min_branches": min_branches}
     return frame, info
 
 
@@ -475,6 +525,6 @@ def merge_tables(per_set: Sequence[Dict[str, pd.DataFrame]], suffix: str) -> Dic
     return out
 
 
-__all__ = ["GENERATED", "REAL", "REPRO_FACTORS", "TP_METRICS", "equivalence", "equivalence_summary", "generated_factors", "generated_tables",
+__all__ = ["GENERATED", "POOL_KEYS", "REAL", "REPRO_FACTORS", "TP_METRICS", "equivalence", "equivalence_summary", "generated_factors", "generated_tables",
            "load_generated_spines", "load_generated_tp", "merge_tables", "real_reference_spines", "set_inventory", "tidy_generated_spines",
            "tidy_generated_tp", "tp_branch_tables", "trunk_branch_metrics"]

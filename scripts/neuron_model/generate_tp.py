@@ -1,7 +1,7 @@
 """Generate branch trunks (T0) with spine placements (P0): the T + P part of the branch generator.
 
     python scripts/neuron_model/generate_tp.py --t0-run runs/training/neuron-model/<id>_t0 --p0-run runs/training/neuron-model/<id>_p0 \
-        --n 1000 --seed 1 [--mode generated|real_t] [--split val]
+        --n 1000 --seed 1 [--mode generated|real_t] [--split val]   (--n 0: every eligible branch of the split once)
 
 The requests (conditions, length, is_terminal, distance to the soma) are copied from random ``--split`` branches, so
 the generated set has the condition mix of real data. ``--mode real_t`` keeps the real trunk of each request and
@@ -124,7 +124,8 @@ def main() -> None:
     parser.add_argument("--p0-run", type=Path, required=True, help="a P0 run (fit_p0.py) or a P1 run (fit_p1.py)")
     parser.add_argument("--bundle", default="p0_bundle.json", help="bundle file inside --p0-run (P1 runs: p1a_bundle.json / p1b_bundle.json; "
                         "p0_bundle.json of a P1 run = the chosen one)")
-    parser.add_argument("--n", type=int, default=1000)
+    parser.add_argument("--n", type=int, default=1000, help="requests drawn at random (with replacement) from the --split branches; "
+                        "0 = EVERY eligible branch of the split exactly once, in table order (seeds then differ only in the generation)")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--mode", choices=["generated", "real_t"], default="generated")
     parser.add_argument("--split", default="val")
@@ -151,13 +152,14 @@ def main() -> None:
         pool = pool[pool["train_eligible_P"].fillna(False).astype(bool)]
     pool = pool[[branch_key(r) in pack for r in pool.to_dict("records")]].reset_index(drop=True)
     rng = np.random.default_rng(args.seed)
-    picked = pool.iloc[rng.integers(0, len(pool), args.n)].reset_index(drop=True)
+    # --n 0: the evaluation protocol - every source once, so two seeds share the sources and differ only in the generation
+    picked = pool.copy() if args.n == 0 else pool.iloc[rng.integers(0, len(pool), args.n)].reset_index(drop=True)
     requests = [dict(_cond(r), length_nm=float(r["length_nm"]), is_terminal=bool(r["is_terminal"]),
                      step_nm=None if pd.isna(r.get("step_nm")) else float(r["step_nm"]),
                      soma_distance_start_nm=None if pd.isna(r.get("soma_distance_start_nm")) else float(r["soma_distance_start_nm"]), source_branch=branch_key(r))
                 for r in picked.to_dict("records")]
 
-    info = {"mode": args.mode, "seed": args.seed, "n": args.n, "split": args.split, "p0_run": str(args.p0_run), "bundle": args.bundle,
+    info = {"mode": args.mode, "seed": args.seed, "n": len(picked), "sources": "all" if args.n == 0 else "random", "split": args.split, "p0_run": str(args.p0_run), "bundle": args.bundle,
             "counts": args.counts, "dataset": args.dataset, "t0_run": str(args.t0_run) if args.t0_run else None}
     if args.mode == "generated":
         t_run = open_run(args.t0_run)
@@ -201,7 +203,7 @@ def main() -> None:
     placements = generate_placements(trunks, counts, bundle["position_model"], d_min_nm=bundle["d_min_nm"],
                                      soma_start_nm=[q["soma_distance_start_nm"] for q in requests], seed=args.seed)
 
-    suffix = ("" if args.counts == "model" else f"_counts-{args.counts}") + ("" if args.t0_neuron == "independent" else f"_t0n-{args.t0_neuron}")
+    suffix = ("_all" if args.n == 0 else "") + ("" if args.counts == "model" else f"_counts-{args.counts}") + ("" if args.t0_neuron == "independent" else f"_t0n-{args.t0_neuron}")
     out = Path(args.out_root) / f"{_dt.datetime.now():%Y-%m-%d_%H%M%S}_{args.mode}{suffix}_seed{args.seed}"
     out.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(out / "trunks.npz", **pack_records(trunks))

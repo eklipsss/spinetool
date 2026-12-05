@@ -15,6 +15,9 @@ Per size metric (Volume, Area, ConvexHullVolume, Length, JunctionArea; plus the 
   * quantile ratios q_set / q_real at q = 0.05 ... 0.99 (does the selection fix the tails, not only the median), with the
     spread of real-vs-real (half E1 against half E2) as the noise floor.
 Figures (Russian labels): mechanism (acceptance against volume), ECDFs, quantile ratios, KS over repeats.
+``--marginals``: only the densities of all 11 morphometrics for ONE replicate (split 0, first seed -> second seed; for the
+first --model it is replicate 0 of the full run): real spines of the half E, the whole seed, the kept spines, the random
+subset of the same size and, when the evaluation has it, the floor (real spines through the chain), as quality_report.s_overall.
 
     python scripts/neuron_model/drs_size_check.py --eval <generator-evaluation dir> --model mogen_A --model mogen_v3 \
         --repeats 10 --out runs/analysis/neuron-model/<date>_drs-size-check
@@ -119,7 +122,7 @@ def one_replicate(real, gens, model, fit_seed, eval_seed, half_f, rng, n_boot, n
         t.loc[mask, "ks_q"] = bh(t.loc[mask, "ks_p"])
     info = {"M": sel.M_, "kept": int(keep.sum()), "n": len(g), "mean_accept_fit": sel.mean_accept_}
     mech = pd.DataFrame({"Volume": g["Volume"].to_numpy(float), "Area": g["Area"].to_numpy(float), "accept_p": acc_p, "kept": keep})
-    return t, pd.DataFrame(qrows), info, mech, re_
+    return t, pd.DataFrame(qrows), info, mech, re_, sets
 
 
 def setup_style():
@@ -241,6 +244,43 @@ def fig_ks(plt, t, model, model_label, path):
     plt.close(fig)
 
 
+def fig_marginals(args, real, splits, labels) -> None:
+    """Densities of the 11 morphometrics (the figure of quality_report.s_overall) for one replicate per model."""
+    from src.neuron_model import quality_report as qr
+    from src.neuron_model.quality_report import S_DISPLAY, S_LABELS, distribution_grid
+
+    # the floor is dashed green: the generated sets here are pink (all), purple (kept), amber (random)
+    qr.GEN_EXTRA = ("#d6418f", "#8a6bd1", "#b7791f")
+
+    fs, es = args.seeds[0], args.seeds[1]
+    floor_path = args.eval / "postprocessed" / f"morphometrics_real_poisson_seed{es}.parquet"
+    floor = pd.read_parquet(floor_path) if floor_path.exists() else None
+    log_cols = [m for m in METRICS if m not in ("OpenAngle", "CVD", "ConvexHullRatio")]
+    scale = {m: f for m, (f, _) in S_DISPLAY.items()}
+    for model in args.model:
+        rng = np.random.default_rng(args.seed)
+        names = np.array(sorted(real["neuron"].unique()))
+        for _ in range(args.repeats):  # the same random stream as the full run: for the first model this is its replicate 0
+            rng.permutation(names)
+        gens = {s: pd.read_parquet(args.eval / "postprocessed" / f"morphometrics_{model}_seed{s}.parquet") for s in args.seeds}
+        t, q, info, mech, real_e, sets = one_replicate(real, gens, model, fs, es, splits[0], rng, 50, 20, METRICS)
+        lab = labels[model]
+        n_all, n_kept = len(sets["all"]), len(sets["drs"])
+        shown = {f"MoGen: {n_all} шипиков": sets["all"], f"MoGen + отбор: {n_kept}/{n_all} шипиков": sets["drs"],
+                 f"MoGen: случайные {len(sets['rand'])}/{n_all} шипиков": sets["rand"]}
+        path = args.out / f"drs_marginals_{model}.png"
+        distribution_grid(real_e, shown, floor, S_LABELS, path, "hist", log_cols,
+                          f"{lab}: морфометрики до и после отбора (подгонка: нейроны A + зерно {fs}, проверка: нейроны B + зерно {es})",
+                          scale=scale, labels={"real": "Реальные B: " + f"{len(real_e):,}".replace(",", " ") + f" шипиков, {real_e['neuron'].nunique()} нейронов",
+                                               "floor": f"Реальные после постобработки: {len(floor) if floor is not None else 0} шипиков"})
+        print(f"{model}: kept {info['kept']} of {info['n']} -> {path}", flush=True)
+        if args.fig_dir:
+            import shutil
+
+            args.fig_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, args.fig_dir / path.name)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--eval", type=Path, required=True, help="evaluate_generators output (real_test_morphometrics.parquet, postprocessed/)")
@@ -252,6 +292,7 @@ def main() -> None:
     ap.add_argument("--n-splits", type=int, default=200)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--fig-dir", type=Path, help="also copy the figures here")
+    ap.add_argument("--marginals", action="store_true", help="only the 11-metric density figure of one replicate per model")
     ap.add_argument("--replot", action="store_true", help="only redraw the quantile and KS figures from the CSVs in --out")
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args()
@@ -265,6 +306,9 @@ def main() -> None:
     splits = [rng.permutation(names)[: len(names) // 2] for _ in range(args.repeats)]
     args.out.mkdir(parents=True, exist_ok=True)
     plt = setup_style()
+    if args.marginals:
+        fig_marginals(args, real, splits, labels)
+        return
     if args.replot:
         t, q = pd.read_csv(args.out / "per_metric.csv"), pd.read_csv(args.out / "quantile_ratios.csv")
         for model in args.model:
@@ -284,7 +328,7 @@ def main() -> None:
                 for es in args.seeds:
                     if es == fs:
                         continue
-                    t, q, info, mech, real_e = one_replicate(real, gens, model, fs, es, half, rng, args.n_boot, args.n_splits, METRICS)
+                    t, q, info, mech, real_e, _ = one_replicate(real, gens, model, fs, es, half, rng, args.n_boot, args.n_splits, METRICS)
                     t["repeat"] = q["repeat"] = r
                     tables.append(t)
                     qtables.append(q)
@@ -316,7 +360,7 @@ def main() -> None:
         inf = pd.DataFrame(infos)
         inf = inf[inf["model"] == model]
         lines += [f"## {labels[model]}", "", f"Принято {inf['kept'].median():.0f} из {inf['n'].iloc[0]} (от {inf['kept'].min()} до {inf['kept'].max()}).", "",
-                  "| метрика | все: d | все: КС значим | случайные того же n: d | случайные: КС значим | отбор: d | отбор: интервал ≠ 0 | отбор: КС значим | отбор: медиана p КС |",
+                  "| метрика | все: d | все: КС значим | случайные того же n: d | случайные: КС значим | отбор: d | отбор: интервал ≠ 0 | отбор: КС значим | отбор: медиана q КС (BH) |",
                   "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
         tm = t[t["model"] == model]
         for m in METRICS:
@@ -327,7 +371,7 @@ def main() -> None:
                 sig = (g["ks_q"] < 0.05).mean()
                 ci = ((g["lo"] > 0) | (g["hi"] < 0)).mean()
                 if name == "drs":
-                    cells += [f"{d:+.1f} %", f"{ci:.2f}", f"{sig:.2f}", f"{g['ks_p'].median():.2f}"]
+                    cells += [f"{d:+.1f} %", f"{ci:.2f}", f"{sig:.2f}", f"{g['ks_q'].median():.2f}"]
                 else:
                     cells += [f"{d:+.1f} %", f"{sig:.2f}"]
             lines.append(f"| {RU[m]} | " + " | ".join(cells).replace(".", ",") + " |")
