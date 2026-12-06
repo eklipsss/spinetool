@@ -71,8 +71,10 @@ def main() -> None:
         ap.error("--out is required for the export")
     rows = []
     for part in args.parts:
-        files = sorted((args.root / f"{part}_1000000_10000").glob("*.npz"), key=lambda p: int(p.stem) if p.stem.isdigit() else p.stem)
-        files = [f for f in files if f.stem.isdigit()]  # spanning_paths.npz is the index of the crops, not a crop
+        # spanning_paths.npz is the index of the crops, not a crop; filter BEFORE sorting by number (int and str do not compare)
+        files = sorted((f for f in (args.root / f"{part}_1000000_10000").glob("*.npz") if f.stem.isdigit()), key=lambda p: int(p.stem))
+        if not files:
+            raise SystemExit(f"no crops in {args.root / f'{part}_1000000_10000'}")
         if args.limit:
             files = files[: args.limit]
         for f in files:
@@ -87,6 +89,8 @@ def main() -> None:
             rows.append(index_row(path, args.out, {**s, "meta": s["meta"]}))
         print(f"{part}: {sum(r['source'] == f'denspine_{part}' for r in rows)} crops", flush=True)
     idx = pd.DataFrame(rows)
+    if idx.empty:  # an empty index would make the next run skip the export (2026-12-05)
+        raise SystemExit("no crop could be exported: index not written")
     args.out.mkdir(parents=True, exist_ok=True)
     idx.to_parquet(args.out / "index_denspine.parquet", index=False)
     print(f"{len(idx)} DenSpineEM samples ({idx['neuron_id'].nunique() if len(idx) else 0} dendrites) -> {args.out / 'index_denspine.parquet'}")
