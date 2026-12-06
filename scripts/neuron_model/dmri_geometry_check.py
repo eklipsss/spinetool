@@ -11,6 +11,12 @@ volume fraction f = rho E[V] / (rho E[V] + pi r^2), S/V of the segment (2 pi r +
 median density and radius of the branches. Intervals: bootstrap of branches by neuron and of real spines by neuron (paired between
 the populations built on real spines), generated spines i.i.d. All computation in nm, printed in um.
 Outputs ``table.csv`` (per population, value [95 % interval]) and ``diffs.csv`` (differences to real and to real_poisson).
+
+``--drs-repeats R`` (R > 0) adds the held-out density-ratio selection of ``drs_size_check.py``: R random splits of the real
+neurons into halves F / E, for every split and seed direction (fit seed i, apply seed j) the selector is fitted on the real
+spines of F and the generated spines of seed i and applied to seed j; the kept spines, a random subset of seed j of the
+same size and the whole seed j are compared with the real spines of E (volume fraction and S/V at the typical branch,
+bootstrap of E by neuron, generated i.i.d.). Writes ``drs_replicates.csv`` and ``drs_summary.csv``.
 """
 import argparse
 from pathlib import Path
@@ -24,6 +30,8 @@ ap.add_argument("--branches", type=Path, required=True, help="branches.parquet o
 ap.add_argument("--models", nargs="*", default=["real_poisson", "mogen_A", "mogen_v3"])
 ap.add_argument("--seeds", nargs="*", type=int, default=[1, 2])
 ap.add_argument("--boot", type=int, default=1000)
+ap.add_argument("--drs-repeats", type=int, default=0, help="held-out density-ratio selection: number of neuron splits")
+ap.add_argument("--drs-boot", type=int, default=300)
 ap.add_argument("--out", type=Path, required=True)
 args = ap.parse_args()
 args.out.mkdir(parents=True, exist_ok=True)
@@ -43,7 +51,9 @@ def clean(d):
 
 
 # ---------- real spines ----------
-real = pd.read_parquet(EV + "real_test_morphometrics.parquet", columns=["spine_key"] + COLS)
+METRICS11 = ["OpenAngle", "CVD", "AverageDistance", "LengthVolumeRatio", "LengthAreaRatio", "Length", "JunctionArea",
+             "Area", "Volume", "ConvexHullVolume", "ConvexHullRatio"]
+real = pd.read_parquet(EV + "real_test_morphometrics.parquet", columns=["spine_key"] + METRICS11)
 n0 = len(real)
 real = clean(real)
 real["neuron"] = real.spine_key.str.split("/").str[1]
@@ -97,6 +107,7 @@ pops["mushroom_matched"] = pd.DataFrame(dict(V=V, A=mush_A, hole=mush_hole, neur
 pops["mushroom_fixed"] = pd.DataFrame(dict(V=np.full_like(V, can_V), A=np.full_like(V, can_A),
                                            hole=np.full_like(V, np.pi * can["rn"] ** 2),
                                            neuron=real.neuron.to_numpy()))
+gen_seeds = {}
 for name in args.models:
     parts = []
     for s in args.seeds:
@@ -106,6 +117,7 @@ for name in args.models:
         d = clean(d)
         print(f"{name} seed{s}: {len(d)}/{n} usable")
         parts.append(d)
+        gen_seeds[(name, s)] = d
     d = pd.concat(parts)
     pops[name] = pd.DataFrame(dict(V=d.Volume.to_numpy(), A=d.Area.to_numpy(), hole=d.JunctionArea.to_numpy(),
                                    neuron=None))
@@ -214,3 +226,73 @@ for k, v in fr.items(): print(f"  {k:18s} {v.round(2)}")
 q = np.quantile(br.rho * 1e3, [.25, .5, .75]); qr = np.quantile(br.radius_median_nm, [.25, .5, .75])
 print("branch rho /um q:", q.round(3), " r nm q:", qr.round(0))
 tab.to_csv(OUT + "table.csv", index=False); pd.DataFrame(drows).to_csv(OUT + "diffs.csv", index=False)
+
+
+# ---------- held-out density-ratio selection (DRS) ----------
+if args.drs_repeats > 0:
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from src.neuron_model.spine_generation.evaluation.density_ratio import DensityRatioSelector
+
+    def pop_of(d, neuron=None):
+        return pd.DataFrame(dict(V=d.Volume.to_numpy(float), A=d.Area.to_numpy(float), hole=d.JunctionArea.to_numpy(float),
+                                 neuron=neuron))
+
+    drng = np.random.default_rng(1)
+    names = np.array(real_neurons)
+    rrows = []
+    for r in range(args.drs_repeats):
+        half_f = drng.permutation(names)[: len(names) // 2]
+        in_f = np.isin(real.neuron.to_numpy(), half_f)
+        rf, re_ = real[in_f], real[~in_f]
+        e_names = sorted(re_.neuron.unique())
+        e_idx = {n: np.flatnonzero(re_.neuron.to_numpy() == n) for n in e_names}
+        pe = pop_of(re_, re_.neuron.to_numpy())
+        for name in args.models:
+            for fs in args.seeds:
+                for es in args.seeds:
+                    if fs == es or (name, fs) not in gen_seeds:
+                        continue
+                    sel = DensityRatioSelector(seed=int(drng.integers(1 << 30))).fit(rf, gen_seeds[(name, fs)])
+                    g = gen_seeds[(name, es)]
+                    keep = sel.accept(g, drng)
+                    rand = np.sort(drng.choice(len(g), int(keep.sum()), replace=False))
+                    sets = {"all": pop_of(g), "drs": pop_of(g[keep]), "rand": pop_of(g.iloc[rand])}
+                    pt_e = full(spine_stats(pe), rho0, r0)
+                    bt = {k: [] for k in sets}; bt_e = []
+                    for b in range(args.drs_boot):
+                        bg = [br_groups[i] for i in drng.integers(0, len(br_groups), len(br_groups))]
+                        rho, rr = branch_typical(bg)
+                        ridx = np.concatenate([e_idx[e_names[i]] for i in drng.choice(len(e_names), len(e_names))])
+                        bt_e.append(full(spine_stats(pe.iloc[ridx]), rho, rr))
+                        for k, d in sets.items():
+                            bt[k].append(full(spine_stats(d.iloc[drng.integers(0, len(d), len(d))]), rho, rr))
+                    bt_e = pd.DataFrame(bt_e)
+                    for k, d in sets.items():
+                        pt = full(spine_stats(d), rho0, r0)
+                        bk = pd.DataFrame(bt[k])
+                        row = dict(model=name, repeat=r, fit_seed=fs, eval_seed=es, set=k, n=len(d), n_gen=len(g),
+                                   real_frac=pt_e["frac"] * 100, real_sv_med=pt_e["sv_med"] * 1e3)
+                        for m, c in [("frac", 100), ("sv_med", 1e3), ("EV", 1e-9)]:
+                            dl = (bk[m] - bt_e[m]) * c
+                            row[m] = pt[m] * c
+                            row[f"d_{m}"] = (pt[m] - pt_e[m]) * c
+                            row[f"d_{m}_lo"], row[f"d_{m}_hi"] = np.quantile(dl, [.025, .975])
+                        rrows.append(row)
+                    print(f"[drs] {name} repeat {r} fit {fs} -> eval {es}: kept {int(keep.sum())} of {len(g)}", flush=True)
+    rep = pd.DataFrame(rrows)
+    rep.to_csv(OUT + "drs_replicates.csv", index=False)
+    summ = []
+    for (name, k), g in rep.groupby(["model", "set"], sort=False):
+        row = dict(model=name, set=k, n_median=float(g.n.median()), replicates=len(g), real_frac_median=g.real_frac.median())
+        for m in ["frac", "sv_med", "EV"]:
+            row[f"{m}_median"] = g[m].median()
+            row[f"d_{m}_median"] = g[f"d_{m}"].median()
+            row[f"d_{m}_lo_median"] = g[f"d_{m}_lo"].median()
+            row[f"d_{m}_hi_median"] = g[f"d_{m}_hi"].median()
+            row[f"d_{m}_excludes0"] = float(((g[f"d_{m}_lo"] > 0) | (g[f"d_{m}_hi"] < 0)).mean())
+        summ.append(row)
+    summ = pd.DataFrame(summ)
+    summ.to_csv(OUT + "drs_summary.csv", index=False)
+    print("\nheld-out DRS (medians over replicates; d = set minus real half E; excludes0 = share of replicates with the 95 % interval off 0):")
+    print(summ.round(3).to_string(index=False))

@@ -28,6 +28,8 @@ rem   real   AX3-AX4 only (the NAS part again; 2026-12-01 the prep run met the N
 rem   agree  AX4 only (2026-12-02: AX4 of the real run failed on branches without spines_neurd/, fixed in samples.load_sample)
 rem   train  AX5-AX7 only (reuses the samples of a previous prep / real run; stops if the real index is empty)
 rem   denspine  AX7 only (2026-12-05: AX7 of the train run failed on a broken index left by the earlier full-disk run)
+rem   boundary  AX8 only (2026-12-06: where R10 / S / S2R10 disagree with the reference: border or whole spines; GPU for the
+rem             predictions, ~1 h; needs the trained runs and both sample indices)
 rem   (none) everything
 rem Log: scripts\neuron_model\overnight\2026-12-01_AX_spine-segmentation-pilot.bat prep > logs_AX_prep.txt 2>&1
 rem      scripts\neuron_model\overnight\2026-12-01_AX_spine-segmentation-pilot.bat train > logs_AX_train.txt 2>&1
@@ -67,6 +69,7 @@ if /i "%MODE%"=="train" (
   goto :ax5
 )
 if /i "%MODE%"=="denspine" goto :ax6
+if /i "%MODE%"=="boundary" goto :ax6
 set T0N=
 for /f "delims=" %%d in ('dir /b /ad /o-n %RUNS%\*_t0-neuron 2^>nul') do (if not defined T0N set T0N=%RUNS%\%%d)
 if not defined T0N (echo NO T0 run with the neuron effect & goto :end)
@@ -143,6 +146,7 @@ for %%n in (r10 s s2r10) do (
   )
 )
 if /i "%MODE%"=="denspine" goto :ax7
+if /i "%MODE%"=="boundary" goto :ax8
 echo ===== [AX6] evaluation of the last checkpoints on all val branches with spines ===== %date% %time%
 python scripts\neuron_model\evaluate_spine_segmentation.py --index %REAL% --split val --min-spines 1 !PRED! ^
   --pair s2r10:r10 --pair s:r10 --pair r10:spines --pair s2r10:spines --pair s:neurd --operator-cache %OPS% --out %SEG%\evaluation_val
@@ -169,6 +173,17 @@ if not exist %IDX% python scripts\neuron_model\export_denspine_samples.py --root
 if not exist %IDX% (echo DENSPINE EXPORT FAILED & goto :end)
 if defined PREDM python scripts\neuron_model\evaluate_spine_segmentation.py --index %SAMPLES%\index_denspine.parquet --split test !PREDM! ^
   --reference vertex_label points --pair s2r10:r10 --pair s:r10 --operator-cache %OPS% --out %SEG%\evaluation_denspine
+
+:ax8
+if /i not "%MODE%"=="boundary" goto :end
+echo ===== [AX8] border diagnostics: DenSpineEM manual labels and Minnie65 spines/ ===== %date% %time%
+rem R10 / S2R10 learnt the spines/ border; on DenSpineEM S wins by +0.36 point IoU. A border convention difference shows as
+rem errors at the base / near the reference border, a data shift as missed or spurious whole spines (boundary.py).
+if not defined PREDM (echo NO trained runs found & goto :end)
+python scripts\neuron_model\diagnose_spine_boundaries.py --index %SAMPLES%\index_denspine.parquet --split test !PREDM! ^
+  --pair r10:s --pair s2r10:s --pair s2r10:r10 --operator-cache %OPS% --out %SEG%\boundaries_denspine
+python scripts\neuron_model\diagnose_spine_boundaries.py --index %REAL% --split val --max-samples 1500 !PREDM! ^
+  --predictor neurd=label:vertex_label_alt --pair r10:s --pair s2r10:s --pair s2r10:r10 --operator-cache %OPS% --out %SEG%\boundaries_minnie65_val
 
 :end
 echo ===== chain AX done ===== %date% %time%

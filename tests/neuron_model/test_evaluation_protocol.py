@@ -173,4 +173,7 @@ def test_dataset_factor_is_the_h01_minnie65_contrast():
     assert set(eff["factor"]) == {"dataset"} and set(eff["dataset"]) == {"h01 vs minnie65"}
     length = eff.set_index("metric").loc["Length"]
     assert length["verdict"] == "effect" and bool(length["relevant"])
-    assert pr.select_conditions(eff, cfg).set_index("factor").loc["dataset", "decision"] == "condition"
+    assert set(eff["a"]) | set(eff["b"]) <= {"h01", "minnie65"}  # dataset names, not species
+    sel = pr.select_conditions(eff, cfg).set_index("factor").loc["dataset"]
+    assert sel["decision"] == "condition"
+    assert "(h01 vs minnie65)" in sel["evidence"] and "human" not in sel["evidence"]

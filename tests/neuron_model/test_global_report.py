@@ -69,7 +69,9 @@ def test_tidy_labid_has_no_neuron_identity_and_drops_wt_old():
     assert not (lab["group"] == "Wt_old").any()
     assert lab["cell_type"].isna().all() and lab["compartment"].isna().all()
     assert set(lab["health"]) == {"healthy", "disease"} and set(lab["treatment"]) == {"untreated", "9009"}
-    assert lab["unit_id"].nunique() == 48 and (lab["unit_id"] == lab["neuron_id"]).all()
+    # the unit is the source image (metadata.labid_source_id): 48 folders, the Wt images 4+5 and 8+9 share one stack -> 46
+    assert lab["unit_id"].nunique() == 46 and (lab["unit_id"] == lab["neuron_id"]).all()
+    assert (lab["unit_id"] == "labid:Wt_4+5").sum() == 24
 
 
 def test_availability_matrix_and_guards():
@@ -137,7 +139,7 @@ def test_descriptive_inventory_and_serialisation(tmp_path):
     assert d["icc"].max() > 0.2                                # the built-in neuron style
     assert icc1(np.array([1.0, 1.0, 2.0, 2.0, 2.1]), np.array(["a", "a", "b", "b", "b"])) > 0.9
     inv = dataset_inventory(frame)
-    assert inv["by_dataset"].set_index("dataset").loc["labid", "n_units"] == 48
+    assert inv["by_dataset"].set_index("dataset").loc["labid", "n_units"] == 46  # source images, see the LabID test above
     assert inv["by_dataset_compartment"]["n_rows"].sum() == len(frame)
     out = _run(frame)
     save_tables({**out, "descriptive": d, **{f"inventory_{k}": v for k, v in inv.items()}}, tmp_path)
@@ -146,7 +148,7 @@ def test_descriptive_inventory_and_serialisation(tmp_path):
     json.dumps(to_records(d), allow_nan=False)
 
 
-def test_branch_groups_labid_like_unit_is_branch_folder():
+def test_branch_groups_labid_like_unit_is_source_image():
     from src.neuron_model.global_report.datasets import tidy_branch_groups
 
     rng = np.random.default_rng(1)
@@ -161,7 +163,7 @@ def test_branch_groups_labid_like_unit_is_branch_folder():
         for k in range(n):
             s.append({"neuron_id": u, "limb_id": 0, "merged_branch_id": 0, "s": float(rng.uniform(0, 20000)), "u": 0.5})
     g = tidy_branch_groups(pd.DataFrame(b), pd.DataFrame(s), "labid", {}, min_branches=1)
-    assert len(g) == 24 and g["compartment"].isna().all() and set(g["health"]) == {"healthy", "disease"}
+    assert len(g) == 22 and g["compartment"].isna().all()  # 24 folders, Wt 4+5 and 8+9 are one source image each and set(g["health"]) == {"healthy", "disease"}
     res = run_comparisons(g, ["radius_median_nm", "density_per_um"], min_neurons=10, min_spines=1, n_permutations=1000, n_boot=50,
                           log=lambda *_: None)["results"]
     r = res[(res["factor"] == "health | treatment") & (res["metric"] == "radius_median_nm")]

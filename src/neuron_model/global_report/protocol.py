@@ -69,6 +69,7 @@ def is_absolute(metric: str, cfg: Mapping[str, Any]) -> bool:
 # The protocol factor "dataset" (Minnie65 vs H01) is the engine factor "species": the engine factor "dataset" compares only with
 # LabID and skips the H01 / Minnie65 pair on purpose (it is the "species" row). Results are renamed back to "dataset".
 ENGINE_FACTOR = {"dataset": "species"}
+SPECIES_DATASET = {"human": "h01", "mouse": "minnie65"}  # levels of the engine factor species as dataset names
 
 
 def engine_factors(cfg: Mapping[str, Any]):
@@ -84,7 +85,12 @@ def protocol_factor_names(results: pd.DataFrame) -> pd.DataFrame:
     if not len(results) or "factor" not in results.columns:
         return results
     back = {v: k for k, v in ENGINE_FACTOR.items()}
-    return results.assign(factor=results["factor"].map(lambda f: back.get(f, f)))
+    out = results.assign(factor=results["factor"].map(lambda f: back.get(f, f)))
+    if {"a", "b"} <= set(out.columns):  # the engine compares the species values; the protocol names the datasets
+        m = results["factor"].isin(list(ENGINE_FACTOR.values()))
+        for col in ("a", "b"):
+            out.loc[m, col] = out.loc[m, col].map(lambda v: SPECIES_DATASET.get(v, v))
+    return out
 
 
 def drop_compartments(frame: pd.DataFrame, cfg: Mapping[str, Any]) -> pd.DataFrame:
@@ -306,7 +312,8 @@ def select_conditions(table: pd.DataFrame, cfg: Mapping[str, Any]) -> pd.DataFra
             t = table[(table["module"] == module) & (table["factor"] == factor)] if len(table) else table
             counts = {v: int((t["verdict"] == v).sum()) for v in VERDICTS} if len(t) else {v: 0 for v in VERDICTS}
             rel = t[t["relevant"]] if len(t) else t
-            evidence = [f"{x.metric} ({x.dataset}, {x.a} vs {x.b}): {x.effect:+.3g} [{x.ci_low:+.3g}; {x.ci_high:+.3g}]"
+            evidence = [f"{x.metric} ({x.dataset}" + ("" if x.dataset == f"{x.a} vs {x.b}" else f", {x.a} vs {x.b}")
+                        + f"): {x.effect:+.3g} [{x.ci_low:+.3g}; {x.ci_high:+.3g}]"
                         for x in rel.sort_values("q").itertuples()] if len(rel) else []
             if factor not in known:
                 decision, reason = "unknown_at_generation", "factor is not known when the module generates"
