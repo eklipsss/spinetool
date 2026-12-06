@@ -66,6 +66,27 @@ def is_absolute(metric: str, cfg: Mapping[str, Any]) -> bool:
     return metric in cfg["thresholds"].get("absolute", {}) or METRIC_INFO.get(metric, {}).get("diff") == "abs"
 
 
+# The protocol factor "dataset" (Minnie65 vs H01) is the engine factor "species": the engine factor "dataset" compares only with
+# LabID and skips the H01 / Minnie65 pair on purpose (it is the "species" row). Results are renamed back to "dataset".
+ENGINE_FACTOR = {"dataset": "species"}
+
+
+def engine_factors(cfg: Mapping[str, Any]):
+    """Engine ``Factor`` objects of the protocol factors (``dataset`` -> the plain ``species`` contrast H01 vs Minnie65)."""
+    from .factors import FACTORS
+
+    wanted = {ENGINE_FACTOR.get(f, f) for f in cfg["factors"]}
+    return tuple(f for f in FACTORS if f.name in wanted)
+
+
+def protocol_factor_names(results: pd.DataFrame) -> pd.DataFrame:
+    """Engine factor names of ``results`` -> protocol names (``species`` -> ``dataset``)."""
+    if not len(results) or "factor" not in results.columns:
+        return results
+    back = {v: k for k, v in ENGINE_FACTOR.items()}
+    return results.assign(factor=results["factor"].map(lambda f: back.get(f, f)))
+
+
 def drop_compartments(frame: pd.DataFrame, cfg: Mapping[str, Any]) -> pd.DataFrame:
     """Rows of ``frame`` whose ``compartment`` is not in ``cfg["exclude_compartments"]`` (default: none left out)."""
     out = set(cfg.get("exclude_compartments") or [])
@@ -375,6 +396,6 @@ def write_json(path: Path, obj: Any) -> None:
     Path(path).write_text(json.dumps(obj, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
 
 
-__all__ = ["FAMILY", "VERDICTS", "VERDICT_RU", "apply_verdicts", "check_freeze", "drop_compartments", "file_sha256", "fingerprint", "freeze_record", "is_absolute",
+__all__ = ["FAMILY", "VERDICTS", "VERDICT_RU", "apply_verdicts", "check_freeze", "drop_compartments", "engine_factors", "protocol_factor_names", "file_sha256", "fingerprint", "freeze_record", "is_absolute",
            "load_protocol", "markdown_tables", "metadata_files", "metric_module", "metric_name", "select_conditions", "split_neurons",
            "table_files", "threshold", "tidy_branch_rows", "volume_table", "write_json"]

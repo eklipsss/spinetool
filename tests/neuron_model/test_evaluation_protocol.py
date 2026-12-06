@@ -153,3 +153,24 @@ def test_excluded_compartments_are_dropped():
     out = pr.drop_compartments(s, {"exclude_compartments": ["axon_like"]})
     assert len(out) == 9 and "axon_like" not in set(out["compartment"].astype(str))
     assert len(pr.drop_compartments(s, {})) == 12
+
+
+def test_dataset_factor_is_the_h01_minnie65_contrast():
+    """The protocol factor "dataset" must test H01 vs Minnie65 (the engine factor "species"), reported under the name "dataset"."""
+    mouse = _spines(seed=2, n_exc=30, n_inh=0)
+    rng = np.random.default_rng(3)
+    human_raw = []
+    for k in range(30):
+        for i in range(20):
+            human_raw.append({"neuron_id": f"neuron_{k}", "limb_id": 0, "branch_id": 0, "spine_id": f"s{i}",
+                              **{m: float(np.exp(rng.normal(0, 0.12)) * (1.5 if m == "Length" else 1.0)) for m in CFG["metrics"]["S"]}})
+    meta = {"cell_types": {"h01": {f"neuron_{k}": "PYRAMIDAL" for k in range(30)}}, "compartments": {"h01": {}}, "layers": {}}
+    human = tidy_spines(pd.DataFrame(human_raw), "h01", meta, CFG["metrics"]["S"])
+    cfg = {**CFG, "factors": ["dataset"], "known_at_generation": {"S": ["dataset"]}}
+    res = run_comparisons(pd.concat([mouse, human], ignore_index=True), cfg["metrics"]["S"], level="spine", factors=pr.engine_factors(cfg),
+                          min_neurons=5, min_spines=5, n_permutations=499, n_boot=200, margin_rel=0.05, log=lambda *_: None)
+    eff = pr.apply_verdicts(pr.protocol_factor_names(res["results"]), cfg, level="spine")
+    assert set(eff["factor"]) == {"dataset"} and set(eff["dataset"]) == {"h01 vs minnie65"}
+    length = eff.set_index("metric").loc["Length"]
+    assert length["verdict"] == "effect" and bool(length["relevant"])
+    assert pr.select_conditions(eff, cfg).set_index("factor").loc["dataset", "decision"] == "condition"

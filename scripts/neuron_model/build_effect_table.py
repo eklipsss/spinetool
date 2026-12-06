@@ -60,7 +60,7 @@ def main() -> None:
     neurons = [n for n, s in split_of.items() if s == part]
     comp = {k: Path(e["path"]) for k, e in freeze["compartment_tables"].items()}
     exclude = [Path(e["path"]) for e in freeze["exclude_keys"]]
-    factors = tuple(f for f in FACTORS if f.name in set(cfg["factors"]))
+    factors = pr.engine_factors(cfg)
     out = args.out or REPO_ROOT / "runs/analysis/neuron-model" / f"{time.strftime('%Y-%m-%d_%H%M%S')}_effect-table"
     print(f"[protocol] split part {part}: {len(neurons)} neurons; factors {[f.name for f in factors]}", flush=True)
     common = dict(factors=factors, min_neurons=int(st["min_neurons"]), n_permutations=int(st["n_permutations"]), seed=int(st["seed"]),
@@ -77,7 +77,7 @@ def main() -> None:
         res = run_comparisons(spines, cfg["metrics"]["S"], level="spine", min_spines=int(st["min_spines"]),
                               abs_metrics=[m for m in cfg["metrics"]["S"] if pr.is_absolute(m, cfg)], **common)
         tables.update({f"engine_{k}_spine": v for k, v in res.items()})
-        verdicts.append(pr.apply_verdicts(res["results"], cfg, level="spine"))
+        verdicts.append(pr.apply_verdicts(pr.protocol_factor_names(res["results"]), cfg, level="spine"))
     if ({"T", "P"} & set(args.modules)) and freeze["branches"]:
         packs = freeze.get("pack_dirs", {})
         morph = {k: Path(e["path"]) for k, e in freeze["spines"].items()}
@@ -88,7 +88,7 @@ def main() -> None:
         print(f"[protocol] T/P: {len(groups)} (neuron, compartment) groups of {groups['neuron_id'].nunique()} neurons", flush=True)
         res = run_comparisons(groups, metrics, level="branch", min_spines=1, abs_metrics=[m for m in metrics if pr.is_absolute(m, cfg)], **common)
         tables.update({f"engine_{k}_branch": v for k, v in res.items()})
-        verdicts.append(pr.apply_verdicts(res["results"], cfg, level="branch"))
+        verdicts.append(pr.apply_verdicts(pr.protocol_factor_names(res["results"]), cfg, level="branch"))
     effects = pd.concat(verdicts, ignore_index=True) if verdicts else pd.DataFrame()
     cfg_used = {**cfg, "metrics": {m: v for m, v in cfg["metrics"].items() if m in args.modules}}
     conditions = pr.select_conditions(effects, cfg_used)
