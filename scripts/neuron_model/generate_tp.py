@@ -134,6 +134,12 @@ def main() -> None:
                         help="N per branch: from the P0 count model, or the real count of the source branch (diagnostic, see above)")
     parser.add_argument("--t0-neuron", choices=["independent", "per_neuron", "posterior"], default="independent",
                         help="neuron effect of the T0 radius profile (needs a T0 variant with it, e.g. --t0-model parabola_mix_neuron)")
+    parser.add_argument("--t0-keep-thickness", type=int, default=0, metavar="K",
+                        help="rejected trunks keep the mean thickness profile of their first draw for K more attempts (0: redraw everything, as before)")
+    parser.add_argument("--t0-kappa-radius-edges", type=float, nargs="*", default=None, metavar="NM",
+                        help="recalibrate the T0 validity thresholds on the train branches with a kappa threshold per class of the median "
+                             "radius (e.g. 200 300 500); without the flag: limits.json of the T0 run")
+    parser.add_argument("--t0-radius-min-from-data", action="store_true", help="with the recalibration: radius_min from the train node radii")
     parser.add_argument("--out-root", type=Path, default=REPO_ROOT / "runs/analysis/neuron-model/tp_generation")
     args = parser.parse_args()
     if args.mode == "generated" and args.t0_run is None:
@@ -166,6 +172,17 @@ def main() -> None:
         chosen = args.t0_model or json.loads((t_run.root / "report.json").read_text(encoding="utf-8"))["chosen"]
         model = T0Model.load(t_run.root / f"t0_{chosen}.json")
         limits = TrunkLimits(**json.loads((t_run.root / "limits.json").read_text(encoding="utf-8")))
+        if args.t0_kappa_radius_edges is not None or args.t0_radius_min_from_data:
+            # same train branches as fit_t0 (split and compartment filter of the T0 run)
+            from src.neuron_model.trunk_generation.fit import calibrate_limits
+
+            td = t_run.load_config()["data"]
+            tr = select(table, eligible="train_eligible_T", splits=td.get("train_splits", ["train"]), exclude_compartments=td.get("exclude_compartments"))
+            tr = tr[[branch_key(r) in pack for r in tr.to_dict("records")]].reset_index(drop=True)
+            limits = calibrate_limits(t0_training_branches(tr, pack, model.encoder),
+                                      {"kappa_radius_edges_nm": args.t0_kappa_radius_edges or None, "radius_min_from_data": args.t0_radius_min_from_data})
+            print(f"[generate-tp] T0 limits recalibrated on {len(tr)} train branches: pooled kappa {limits.kappa_max:.3g}, "
+                  f"by radius {limits.kappa_max_by_radius}, radius_min {limits.radius_min_nm:.0f} nm", flush=True)
         t_req = [{k: q[k] for k in ("species", "cell_type_binary", "compartment", "length_nm", "step_nm", "soma_distance_start_nm", "is_terminal")} for q in requests]
         if args.t0_neuron != "independent":
             if not model.has_neuron_effect:
@@ -176,8 +193,8 @@ def main() -> None:
                 q["t0_neuron_effect"] = e
             info.update(t0_neuron=args.t0_neuron, t0_neuron_effects=ne_info)
             print(f"[generate-tp] T0 neuron effects ({args.t0_neuron}): {ne_info}", flush=True)
-        trunks, t_summary = generate_trunks(model, t_req, limits, seed=args.seed, model_id=f"t0-{chosen}")
-        info.update(t0_model=chosen, trunk_summary=t_summary)
+        trunks, t_summary = generate_trunks(model, t_req, limits, seed=args.seed, model_id=f"t0-{chosen}", keep_thickness_attempts=args.t0_keep_thickness)
+        info.update(t0_model=chosen, trunk_summary=t_summary, t0_keep_thickness=args.t0_keep_thickness, t0_limits=limits.to_dict())
     else:
         trunks = [trunk_record(pack.get(q["source_branch"])) for q in requests]
     keep = [i for i, t in enumerate(trunks) if t is not None]
@@ -203,7 +220,8 @@ def main() -> None:
     placements = generate_placements(trunks, counts, bundle["position_model"], d_min_nm=bundle["d_min_nm"],
                                      soma_start_nm=[q["soma_distance_start_nm"] for q in requests], seed=args.seed)
 
-    suffix = ("_all" if args.n == 0 else "") + ("" if args.counts == "model" else f"_counts-{args.counts}") + ("" if args.t0_neuron == "independent" else f"_t0n-{args.t0_neuron}")
+    suffix = ("_all" if args.n == 0 else "") + ("" if args.counts == "model" else f"_counts-{args.counts}") + ("" if args.t0_neuron == "independent" else f"_t0n-{args.t0_neuron}") \
+        + (f"_keep{args.t0_keep_thickness}" if args.t0_keep_thickness else "") + ("_krad" if args.t0_kappa_radius_edges else "") + ("_rmin" if args.t0_radius_min_from_data else "")
     out = Path(args.out_root) / f"{_dt.datetime.now():%Y-%m-%d_%H%M%S}_{args.mode}{suffix}_seed{args.seed}"
     out.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(out / "trunks.npz", **pack_records(trunks))

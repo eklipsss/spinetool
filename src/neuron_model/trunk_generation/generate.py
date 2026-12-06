@@ -38,21 +38,35 @@ def generate_trunks(
     seed: int = 0,
     max_attempts: int = 20,
     model_id: str = "t0",
+    keep_thickness_attempts: int = 0,
 ) -> Tuple[List[Optional[Dict[str, Any]]], Dict[str, Any]]:
-    """Returns (records aligned with ``conditions``; ``None`` where all attempts were rejected, summary)."""
+    """Returns (records aligned with ``conditions``; ``None`` where all attempts were rejected, summary).
+
+    ``keep_thickness_attempts`` = k > 0: a rejected request keeps the mean thickness profile (``log_mean``) of its FIRST
+    draw for attempts 2..k+1 (only bending and the radius residual are redrawn), later attempts draw everything anew.
+    Rejection then acts on the shape given the thickness and does not replace thin trunks (which bend more and fail the
+    kappa checks more often) by thick ones; with k = 0 (default) every attempt redraws everything, as before. Needs a
+    model whose samples carry ``log_mean`` and that accepts ``t0_log_mean`` in a request (T0Model)."""
     rng = np.random.default_rng(seed)
     records: List[Optional[Dict[str, Any]]] = [None] * len(conditions)
     pending = list(range(len(conditions)))
     attempts = np.zeros(len(conditions), dtype=int)
     reasons: Counter = Counter()
-    for _ in range(max_attempts):
+    first_profile: Dict[int, Any] = {}
+    n_kept = 0
+    for attempt in range(max_attempts):
         if not pending:
             break
         # a request without a fixed length keeps drawing a NEW length on every attempt
-        raws = model.sample([conditions[i] for i in pending], rng)
+        keep = 0 < attempt <= keep_thickness_attempts
+        req = [dict(conditions[i], t0_log_mean=first_profile[i]) if keep and first_profile.get(i) is not None else conditions[i] for i in pending]
+        n_kept += sum("t0_log_mean" in q for q in req)
+        raws = model.sample(req, rng)
         still = []
         for i, raw in zip(pending, raws):
             attempts[i] += 1
+            if attempt == 0:
+                first_profile[i] = raw.get("log_mean")
             record = build_record(raw, limits)
             if record["checks"]["passed"]:
                 record.update(seed=seed, model_id=model_id, conditions=dict(conditions[i]), attempts=int(attempts[i]))
@@ -66,5 +80,6 @@ def generate_trunks(
         "n_requests": len(conditions), "n_accepted": accepted, "n_failed": len(conditions) - accepted,
         "n_attempts": int(attempts.sum()), "acceptance_rate": float(accepted / max(int(attempts.sum()), 1)),
         "rejection_reasons": dict(reasons), "model_id": model_id, "seed": seed, "limits": limits.to_dict(),
+        "keep_thickness_attempts": int(keep_thickness_attempts), "n_attempts_with_kept_thickness": int(n_kept),
     }
     return records, summary

@@ -170,6 +170,20 @@ def _real_functionals(b: T0Branch) -> Dict[str, float]:
     return functionals(b.kappa1, b.kappa2, b.log_radius, b.step)
 
 
+def calibrate_limits(train: Sequence[T0Branch], options: Optional[Dict[str, Any]] = None) -> TrunkLimits:
+    """Validity thresholds from the training branches. ``options`` (all optional, empty = the old pooled thresholds):
+    ``kappa_radius_edges_nm`` (e.g. [200, 300, 500]: kappa threshold per class of the median radius),
+    ``min_branches`` (200), ``only_relax`` (true), ``radius_min_from_data`` (false), ``quantile`` (99.9), ``safety`` (1.2)."""
+    o = dict(options or {})
+    edges = o.get("kappa_radius_edges_nm")
+    need_radii = bool(edges) or bool(o.get("radius_min_from_data", False))
+    return TrunkLimits.from_data([np.hypot(b.kappa1, b.kappa2) for b in train], [_real_functionals(b)["tortuosity"] for b in train],
+                                 quantile=float(o.get("quantile", 99.9)), safety=float(o.get("safety", 1.2)),
+                                 radii=[np.exp(b.log_radius) for b in train] if need_radii else None, radius_edges_nm=edges,
+                                 min_branches=int(o.get("min_branches", 200)), only_relax=bool(o.get("only_relax", True)),
+                                 radius_min_from_data=bool(o.get("radius_min_from_data", False)))
+
+
 def fit_t0(
     train: Sequence[T0Branch],
     val: Sequence[T0Branch],
@@ -186,11 +200,16 @@ def fit_t0(
     direction_options: Optional[Dict[str, Any]] = None,
     train_conditions: Sequence[Dict[str, Any]] = None,
     seed: int = 0,
+    limits_options: Optional[Dict[str, Any]] = None,
+    keep_thickness_attempts: int = 0,
     log=functools.partial(print, flush=True),
 ) -> Dict[str, Any]:
     rng = np.random.default_rng(seed)
     log(f"[t0] {len(train)} train / {len(val)} validation branches: calibrating the validity checks ...")
-    limits = TrunkLimits.from_data([np.hypot(b.kappa1, b.kappa2) for b in train], [_real_functionals(b)["tortuosity"] for b in train])
+    limits = calibrate_limits(train, limits_options)
+    if limits.kappa_max_by_radius:
+        log(f"[t0] kappa threshold by median radius: " + ", ".join(f"< {u if u is not None else 'inf'} nm: {v:.3g}" for u, v in limits.kappa_max_by_radius)
+            + f" (pooled {limits.kappa_max:.3g}); radius_min {limits.radius_min_nm:.0f} nm")
     # the real branches must pass the checks (section 7): report the rejection rate on the validation set
     real_reject = []
     for b in val:
@@ -218,7 +237,7 @@ def fit_t0(
             log(f"[t0] variant {mean}: K = {info['chosen_k']}; BIC per K " + ", ".join(f"{k}: {v['bic']:.0f}" for k, v in info["per_k"].items())
                 + "; components " + "; ".join(f"w {c['weight']:.2f}, r_L {c['log_r_L_intercept_nm']:.0f} nm, sd(log r_L) {c['sd_log_r_L']:.2f}" for c in info["components"]))
         log(f"[t0] variant {mean}: generating and checking the validation set ...")
-        records, summary = generate_trunks(model, requests, limits, seed=seed, model_id=f"t0-{mean}")
+        records, summary = generate_trunks(model, requests, limits, seed=seed, model_id=f"t0-{mean}", keep_thickness_attempts=keep_thickness_attempts)
         gen_f = [functionals(r["kappa1"], r["kappa2"], np.log(r["radius"]), r["step"], r["gamma"]) for r in records if r is not None]
         metrics = {f: compare([x[f] for x in gen_f], [x[f] for x in real_f]) for f in FUNCTIONALS}
         # is the difference of the medians larger than chance? neurons are the unit of resampling (significance.py)

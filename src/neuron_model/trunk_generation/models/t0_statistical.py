@@ -885,7 +885,9 @@ class T0Model:
         """One raw feature sample per request. A request: ``species``, ``cell_type_binary``, ``compartment`` and
         optionally ``length_nm`` (otherwise drawn from the length model) and ``step_nm`` (node step of the request, e.g. of
         the real branch it copies: the preprocessing step is 250-500 nm with the adaptive smoothing; default 500). Returns dicts with ``kappa1``, ``kappa2``
-        (M-1 steps), ``log_radius`` (M nodes), ``step``, ``length``, ``group``."""
+        (M-1 steps), ``log_radius`` (M nodes), ``log_mean`` (its mean profile), ``step``, ``length``, ``group``. A request
+        with ``t0_log_mean`` (M values) uses that mean profile instead of drawing one; bending and the radius residual
+        are drawn anew."""
         n = len(conditions)
         meta = []
         for c in conditions:
@@ -919,7 +921,11 @@ class T0Model:
             z[:, j + 1] = phi * z[:, j] + np.einsum("nab,nb->na", chol_q, eps[j])
         out = []
         for i, m in enumerate(meta):
-            log_mean = self.mean.sample_log_mean(m["design"], m["n_nodes"], rng, neuron_effect=conditions[i].get("t0_neuron_effect"))
+            fixed = conditions[i].get("t0_log_mean")  # a profile kept from an earlier draw of this request (generate_trunks)
+            if fixed is not None and len(fixed) == m["n_nodes"]:
+                log_mean = np.asarray(fixed, dtype=float)
+            else:
+                log_mean = self.mean.sample_log_mean(m["design"], m["n_nodes"], rng, neuron_effect=conditions[i].get("t0_neuron_effect"))
             k = m["n_nodes"] - 1
             if self.direction is not None:
                 kappa1, kappa2 = self.direction.sample_bending(m["n_nodes"], m["step"], m["group"], rng, radius_nm=float(np.exp(np.median(log_mean))))
@@ -933,6 +939,7 @@ class T0Model:
                 "kappa1": kappa1,
                 "kappa2": kappa2,
                 "log_radius": log_mean + rho,
+                "log_mean": log_mean,  # mean thickness profile of the draw (kept across rejections by generate_trunks)
                 "step": m["step"], "length": m["length"], "group": m["group"],
             })
         return out

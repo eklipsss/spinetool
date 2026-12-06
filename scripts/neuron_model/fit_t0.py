@@ -71,6 +71,7 @@ def main() -> None:
                     shrinkage_std=float(m["shrinkage_std"]), max_iter=int(m["max_iter"]), length_bounds=tuple(m["length_bounds_nm"]), seed=int(cfg["seed"]),
                     direction=str(m.get("direction", "multiscale")), radius_residual=str(m.get("radius_residual", "branch")),
                     direction_options=dict(m.get("direction_options") or {}),
+                    limits_options=dict(m.get("limits") or {}), keep_thickness_attempts=int(m.get("keep_thickness_attempts", 0)),
                     train_conditions=[_cond(r) for r in tr.to_dict("records")])
     run = create_run(cfg, runs_root=resolve_path(cfg["runs_root"]), extra_info={"n_train": len(train), "n_val": len(val), "branches_root": str(d["branches_root"])})
     for name, model in result["models"].items():
