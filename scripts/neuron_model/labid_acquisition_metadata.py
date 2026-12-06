@@ -90,10 +90,11 @@ def group_table(group_dir: Path) -> pd.DataFrame:
                 row["note"] = f"{len(props)} properties files, the first used"
         else:
             row["note"] = "no Properties.xml"
-        mine = [c for c in crops if re.match(rf"^[A-Za-z+_]*{re.escape(src.name)}-\d", c)]
+        parts = src.name.split("+")  # a merged stack ("4+5") holds the crops of every image number in its name
+        mine = [c for c in crops if any(re.match(rf"^[A-Za-z_]*{re.escape(n)}-\d", c) for n in parts)]
         row["crops"] = ";".join(mine)
         row["n_crops"] = len(mine)
-        row["deconvolved_crops"] = sum(c.endswith("_processed") for c in mine)
+        row["deconvolved_crops"] = sum("_processed" in c for c in mine)  # also "8-1_processed-1"
         row["z_planes_in_folder"] = len(list(src.glob("*.tif")))
         rows.append(row)
     return pd.DataFrame(rows)

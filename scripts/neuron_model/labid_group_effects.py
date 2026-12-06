@@ -31,6 +31,8 @@ def main() -> None:
     ap.add_argument("--n-boot", type=int, default=5000)
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args()
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # Windows cp1251 console: the summary has U+2212
     morph = pd.read_parquet(args.morphometrics)
     if "status" in morph.columns:
         morph = morph[morph["status"] == "success"]
