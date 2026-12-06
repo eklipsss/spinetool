@@ -10,7 +10,7 @@ rem        and the stage-2 rule (which factors become conditions) -> effects.md,
 rem   BB2  twin lists: val 30 spines per neuron, train 10 per neuron (for fitting the density-ratio selectors).
 rem The twin GENERATION (generate_spine_twins.py, GPU) is NOT in this chain: it waits for decision 3 of the protocol (which model).
 rem Thresholds of gap_cv and kappa_autocorr are not fixed yet (OPEN): their rows get verdicts effect / undetermined, never relevant.
-rem   -> runs\analysis\neuron-model\protocol_v2\data_freeze_v1.json, *_volumes.csv/md, twins_val.parquet, twins_train.parquet
+rem   -> runs\analysis\neuron-model\protocol_v2\data_freeze_v2.json, *_volumes.csv/md, twins_v2_val.parquet, twins_v2_train.parquet
 rem   -> runs\analysis\neuron-model\<time>_effect-table\{effects.md, effects.csv, conditions.csv, run_info.json}
 rem Log: scripts\neuron_model\overnight\2026-12-05_BB_protocol-freeze-effects.bat > logs_BB.txt 2>&1
 
@@ -18,7 +18,10 @@ set REPO=C:\Users\Student\LipsEkaterina\GitHub\spinetool
 set DATA=C:\Users\Student\LipsEkaterina\data
 set ANA=runs\analysis\neuron-model
 set PV=%ANA%\protocol_v2
-set FREEZE=%PV%\data_freeze_v1.json
+rem 2026-12-06: v2 = protocol with exclude_compartments [axon_like] (v1 kept S spines and twins on axon limbs; its effect table
+rem failed on untested gap_cv rows, fixed). A new protocol file = a new freeze; v1 files stay.
+set V=v2
+set FREEZE=%PV%\data_freeze_%V%.json
 set SPL=data\processed\neuron-model\splits
 set PACK=data\interim\neuron-model\branch_pack\minnie65
 
@@ -48,9 +51,9 @@ type %ANA%\!ET!\conditions.csv
 
 :twins
 echo ===== [BB2] twin lists ===== %date% %time%
-if not exist %PV%\twins_val.parquet python scripts\neuron_model\make_spine_twin_list.py --freeze %FREEZE% --part val --per-neuron 30 --out %PV%\twins_val.parquet
+if not exist %PV%\twins_%V%_val.parquet python scripts\neuron_model\make_spine_twin_list.py --freeze %FREEZE% --part val --per-neuron 30 --out %PV%\twins_%V%_val.parquet
 if errorlevel 1 echo TWIN LIST VAL FAILED
-if not exist %PV%\twins_train.parquet python scripts\neuron_model\make_spine_twin_list.py --freeze %FREEZE% --part train --per-neuron 10 --out %PV%\twins_train.parquet
+if not exist %PV%\twins_%V%_train.parquet python scripts\neuron_model\make_spine_twin_list.py --freeze %FREEZE% --part train --per-neuron 10 --out %PV%\twins_%V%_train.parquet
 if errorlevel 1 echo TWIN LIST TRAIN FAILED
 dir /b %PV%
 

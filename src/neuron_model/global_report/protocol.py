@@ -66,6 +66,14 @@ def is_absolute(metric: str, cfg: Mapping[str, Any]) -> bool:
     return metric in cfg["thresholds"].get("absolute", {}) or METRIC_INFO.get(metric, {}).get("diff") == "abs"
 
 
+def drop_compartments(frame: pd.DataFrame, cfg: Mapping[str, Any]) -> pd.DataFrame:
+    """Rows of ``frame`` whose ``compartment`` is not in ``cfg["exclude_compartments"]`` (default: none left out)."""
+    out = set(cfg.get("exclude_compartments") or [])
+    if not out or "compartment" not in frame.columns:
+        return frame
+    return frame[~frame["compartment"].astype(str).isin(out)].reset_index(drop=True)
+
+
 def threshold(metric: str, cfg: Mapping[str, Any]) -> float:
     """Practical threshold of ``metric``: absolute (its own value) or relative (``thresholds.relative``). An absolute metric
     without a value in the config has no threshold (NaN): its verdict can be ``effect`` / ``undetermined`` but never ``no_effect``."""
@@ -240,7 +248,9 @@ def apply_verdicts(results: pd.DataFrame, cfg: Mapping[str, Any], *, level: str)
     r["threshold"] = [threshold(m, cfg) for m in r["metric"]]
     r["threshold_kind"] = ["abs" if is_absolute(m, cfg) else "rel" for m in r["metric"]]
     # an absolute metric must be reported as an absolute difference; the engine falls back to "abs" only for near-zero medians
-    bad = (r["threshold_kind"] == "abs") & (r.get("effect_kind", "abs") != "abs")
+    # (rows the engine could not test have no effect_kind: they become not_tested, not an error; 2026-12-06)
+    kind = r["effect_kind"] if "effect_kind" in r.columns else pd.Series("abs", index=r.index)
+    bad = (r["threshold_kind"] == "abs") & kind.notna() & (kind != "abs")
     if bad.any():
         raise ValueError(f"absolute metrics compared as relative: {sorted(set(r.loc[bad, 'metric']))} (pass them in abs_metrics)")
     r["q"] = np.nan
@@ -365,6 +375,6 @@ def write_json(path: Path, obj: Any) -> None:
     Path(path).write_text(json.dumps(obj, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
 
 
-__all__ = ["FAMILY", "VERDICTS", "VERDICT_RU", "apply_verdicts", "check_freeze", "file_sha256", "fingerprint", "freeze_record", "is_absolute",
+__all__ = ["FAMILY", "VERDICTS", "VERDICT_RU", "apply_verdicts", "check_freeze", "drop_compartments", "file_sha256", "fingerprint", "freeze_record", "is_absolute",
            "load_protocol", "markdown_tables", "metadata_files", "metric_module", "metric_name", "select_conditions", "split_neurons",
            "table_files", "threshold", "tidy_branch_rows", "volume_table", "write_json"]

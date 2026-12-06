@@ -70,7 +70,10 @@ def main() -> None:
     if "S" in args.modules and freeze["spines"]:
         spines = pd.concat([load_spine_frame(k, Path(e["path"]), metadata_root, compartment_table=comp.get(k), metrics=cfg["metrics"]["S"],
                                              neurons=neurons, exclude_keys=exclude) for k, e in freeze["spines"].items()], ignore_index=True)
-        print(f"[protocol] S: {len(spines)} spines of {spines['neuron_id'].nunique()} neurons", flush=True)
+        n_all = len(spines)
+        spines = pr.drop_compartments(spines, cfg)
+        print(f"[protocol] S: {len(spines)} spines of {spines['neuron_id'].nunique()} neurons ({n_all - len(spines)} on excluded "
+              f"compartments {cfg.get('exclude_compartments') or []} left out)", flush=True)
         res = run_comparisons(spines, cfg["metrics"]["S"], level="spine", min_spines=int(st["min_spines"]),
                               abs_metrics=[m for m in cfg["metrics"]["S"] if pr.is_absolute(m, cfg)], **common)
         tables.update({f"engine_{k}_spine": v for k, v in res.items()})

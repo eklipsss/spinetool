@@ -54,11 +54,13 @@ def main() -> None:
     kinds = [k for k in freeze["spines"] if not args.datasets or k in args.datasets]
     spines = pd.concat([load_spine_frame(k, Path(freeze["spines"][k]["path"]), metadata_root, compartment_table=comp.get(k), metrics=[],
                                          neurons=neurons, exclude_keys=exclude) for k in kinds], ignore_index=True)
+    cfg = pr.load_protocol(Path(freeze["protocol"]["path"]))
+    spines = pr.drop_compartments(spines, cfg)          # no twins on limbs the generator never decorates (axon_like)
     twins = make_twin_list(spines, neurons, per_neuron=args.per_neuron, seed=args.seed)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     twins.to_parquet(args.out, index=False)
     info = {"freeze": str(args.freeze), "part": args.part, "per_neuron": args.per_neuron, "seed": args.seed, "datasets": kinds,
-            "n_twins": len(twins), "n_neurons": int(twins["neuron_id"].nunique()), "changed_inputs": changed}
+            "exclude_compartments": list(cfg.get("exclude_compartments") or []), "n_twins": len(twins), "n_neurons": int(twins["neuron_id"].nunique()), "changed_inputs": changed}
     pr.write_json(args.out.with_suffix(".json"), info)
     comp_table = twins.groupby(["dataset", "cell_type_binary"], dropna=False).agg(neurons=("neuron_id", "nunique"), twins=("twin_id", "size"))
     print(comp_table.to_string())

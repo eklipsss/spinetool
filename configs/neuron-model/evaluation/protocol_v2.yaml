@@ -18,6 +18,10 @@ metrics:
 # that the condition rule can use it: a model trained on two datasets must know the dataset whenever the data differ
 factors: [cell_type_binary, cell_type, compartment, dataset]
 
+# compartments left out of S (spines), of the twin lists and (always, datasets.load_branch_groups) of T / P: limbs labelled as
+# axon carry boutons / fragments, the generator never places spines there (2026-12-06; was missing in data_freeze_v1)
+exclude_compartments: [axon_like]
+
 # practical thresholds (decision 2, OPEN): relative difference of the medians for size-like metrics, absolute difference for
 # shares, g(r) and the other metrics marked "diff: abs" (branch_statistics.METRIC_INFO)
 thresholds:

@@ -63,7 +63,12 @@ def test_bh_family_is_per_module():
                          "p": 0.02, "effect": 0.2, "ci_low": 0.1, "ci_high": 0.3, "mde": 0.05, "effect_kind": "abs" if m in ("share_empty", "pcf_0_500", "gap_cv") else "rel"})
     cfg = {**CFG, "metrics": {"T": ["radius_median_nm", "tortuosity"], "P": ["density_per_um", "share_empty", "pcf_0_500", "gap_cv"]},
            "thresholds": {"relative": 0.05, "absolute": {"share_empty": 0.05, "pcf_0_500": 0.1}}}
-    out = pr.apply_verdicts(pd.DataFrame(rows), cfg, level="branch").set_index("metric")
+    # a comparison the engine could not test: no p, no effect_kind -> not_tested, not an error
+    rows.append({"dataset": "h01", "factor": "cell_type_binary", "stratum": None, "a": "inhibitory", "b": "excitatory", "metric": "gap_cv",
+                 "p": np.nan, "effect": np.nan, "ci_low": np.nan, "ci_high": np.nan, "mde": np.nan, "effect_kind": np.nan})
+    out = pr.apply_verdicts(pd.DataFrame(rows), cfg, level="branch")
+    assert out.loc[out["dataset"] == "h01", "verdict"].tolist() == ["not_tested"]
+    out = out[out["dataset"] == "minnie65"].set_index("metric")
     assert set(out["module"]) == {"T", "P"}
     # all p equal -> BH q = p in every family, whatever its size
     assert np.allclose(out["q"], 0.02)
@@ -141,3 +146,10 @@ def test_spine_loader_filters_neurons_and_excluded_keys(tmp_path):
     pd.DataFrame({"spine_key": ["H01_Seg/neuron_1/limb_000/branch_000/spine_001"]}).to_parquet(ex)
     frame = load_spine_frame("H01_Seg", t, tmp_path, metrics=["Volume"], neurons=["neuron_1"], exclude_keys=[ex])
     assert list(frame["Volume"]) == [1.0] and set(frame["dataset"]) == {"h01"}
+
+
+def test_excluded_compartments_are_dropped():
+    s = _spines(n_exc=2, n_inh=1, n_spines=4).assign(compartment=["apical", "axon_like", "basal", None] * 3)
+    out = pr.drop_compartments(s, {"exclude_compartments": ["axon_like"]})
+    assert len(out) == 9 and "axon_like" not in set(out["compartment"].astype(str))
+    assert len(pr.drop_compartments(s, {})) == 12
