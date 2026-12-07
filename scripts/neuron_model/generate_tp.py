@@ -20,6 +20,13 @@ are richer / poorer than the population) from the branch level (covariate shape,
 per source neuron, shared by its requests: a NEW neuron with the conditions of the real one) or ``posterior`` (a draw
 from the posterior of the source neuron given its OTHER ``train_eligible_T`` branches of ``--split``, the source branch
 itself left out: the diagnostic counterpart of ``--counts model_neuron`` for the trunk).
+T0 rejection (chain BC, 2026-12-08: the default is now ``--t0-rejection bc``): a rejected trunk keeps its mean thickness
+profile for 19 more attempts, the kappa threshold is set per class of the median radius (200 / 300 / 500 nm, only
+relaxed) and radius_min comes from the train node radii (thresholds recalibrated on the train branches of the T0 run, a
+few seconds); without it the thin trunks were rejected more often and the thin share fell to 0.087 against 0.125.
+``--t0-rejection legacy`` = the previous behaviour (``limits.json`` of the T0 run, every attempt redraws everything);
+explicit ``--t0-keep-thickness`` / ``--t0-kappa-radius-edges`` override either mode. ``--t0-direction FILE`` replaces the
+direction (bending) model of the T0 run by the one of ``diagnose_t0_direction.py --refit`` (``direction_refit_*.json``).
 Output (one folder, a few files - no file per branch): ``runs/analysis/neuron-model/tp_generation/<id>/``
 ``trunks.npz`` (flat node arrays + offsets), ``branches.parquet`` (one row per branch: request, checks, N,
 attempts), ``placements.parquet`` (one row per spine: s, u, theta, anchor, normal), ``generation_info.json``. CPU.
@@ -134,16 +141,28 @@ def main() -> None:
                         help="N per branch: from the P0 count model, or the real count of the source branch (diagnostic, see above)")
     parser.add_argument("--t0-neuron", choices=["independent", "per_neuron", "posterior"], default="independent",
                         help="neuron effect of the T0 radius profile (needs a T0 variant with it, e.g. --t0-model parabola_mix_neuron)")
-    parser.add_argument("--t0-keep-thickness", type=int, default=0, metavar="K",
-                        help="rejected trunks keep the mean thickness profile of their first draw for K more attempts (0: redraw everything, as before)")
+    parser.add_argument("--t0-rejection", choices=["bc", "legacy"], default="bc",
+                        help="bc (default since 2026-12-08): keep the thickness profile 19 attempts + kappa threshold per radius class "
+                             "200 300 500 nm + radius_min from data; legacy: limits.json of the T0 run, every attempt redraws everything")
+    parser.add_argument("--t0-keep-thickness", type=int, default=None, metavar="K",
+                        help="rejected trunks keep the mean thickness profile of their first draw for K more attempts (0: redraw everything; "
+                             "default: 19 in bc, 0 in legacy)")
     parser.add_argument("--t0-kappa-radius-edges", type=float, nargs="*", default=None, metavar="NM",
                         help="recalibrate the T0 validity thresholds on the train branches with a kappa threshold per class of the median "
-                             "radius (e.g. 200 300 500); without the flag: limits.json of the T0 run")
-    parser.add_argument("--t0-radius-min-from-data", action="store_true", help="with the recalibration: radius_min from the train node radii")
+                             "radius (default: 200 300 500 in bc; in legacy without the flag: limits.json of the T0 run)")
+    parser.add_argument("--t0-radius-min-from-data", action="store_true", help="with the recalibration: radius_min from the train node radii (always on in bc)")
+    parser.add_argument("--t0-direction", type=Path, default=None,
+                        help="direction_refit_*.json of diagnose_t0_direction.py --refit: replaces the bending model of the T0 run")
     parser.add_argument("--out-root", type=Path, default=REPO_ROOT / "runs/analysis/neuron-model/tp_generation")
     args = parser.parse_args()
     if args.mode == "generated" and args.t0_run is None:
         parser.error("--t0-run is required for --mode generated")
+    if args.t0_rejection == "bc":
+        args.t0_keep_thickness = 19 if args.t0_keep_thickness is None else args.t0_keep_thickness
+        args.t0_kappa_radius_edges = [200.0, 300.0, 500.0] if args.t0_kappa_radius_edges is None else args.t0_kappa_radius_edges
+        args.t0_radius_min_from_data = True
+    else:
+        args.t0_keep_thickness = 0 if args.t0_keep_thickness is None else args.t0_keep_thickness
     p_run = open_run(args.p0_run)
     d = p_run.load_config()["data"]
     bundle = load_p0_bundle(p_run.root / args.bundle)
@@ -171,6 +190,13 @@ def main() -> None:
         t_run = open_run(args.t0_run)
         chosen = args.t0_model or json.loads((t_run.root / "report.json").read_text(encoding="utf-8"))["chosen"]
         model = T0Model.load(t_run.root / f"t0_{chosen}.json")
+        if args.t0_direction is not None:
+            from src.neuron_model.trunk_generation.models.direction_ms import direction_model_from_dict
+
+            ref = json.loads(Path(args.t0_direction).read_text(encoding="utf-8"))
+            model.direction = direction_model_from_dict(ref["direction"])
+            info["t0_direction"] = str(args.t0_direction)
+            print(f"[generate-tp] T0 direction model replaced by {args.t0_direction}", flush=True)
         limits = TrunkLimits(**json.loads((t_run.root / "limits.json").read_text(encoding="utf-8")))
         if args.t0_kappa_radius_edges is not None or args.t0_radius_min_from_data:
             # same train branches as fit_t0 (split and compartment filter of the T0 run)
@@ -194,7 +220,8 @@ def main() -> None:
             info.update(t0_neuron=args.t0_neuron, t0_neuron_effects=ne_info)
             print(f"[generate-tp] T0 neuron effects ({args.t0_neuron}): {ne_info}", flush=True)
         trunks, t_summary = generate_trunks(model, t_req, limits, seed=args.seed, model_id=f"t0-{chosen}", keep_thickness_attempts=args.t0_keep_thickness)
-        info.update(t0_model=chosen, trunk_summary=t_summary, t0_keep_thickness=args.t0_keep_thickness, t0_limits=limits.to_dict())
+        info.update(t0_model=chosen, trunk_summary=t_summary, t0_rejection=args.t0_rejection, t0_keep_thickness=args.t0_keep_thickness,
+                    t0_kappa_radius_edges=args.t0_kappa_radius_edges, t0_limits=limits.to_dict())
     else:
         trunks = [trunk_record(pack.get(q["source_branch"])) for q in requests]
     keep = [i for i, t in enumerate(trunks) if t is not None]
@@ -220,8 +247,10 @@ def main() -> None:
     placements = generate_placements(trunks, counts, bundle["position_model"], d_min_nm=bundle["d_min_nm"],
                                      soma_start_nm=[q["soma_distance_start_nm"] for q in requests], seed=args.seed)
 
-    suffix = ("_all" if args.n == 0 else "") + ("" if args.counts == "model" else f"_counts-{args.counts}") + ("" if args.t0_neuron == "independent" else f"_t0n-{args.t0_neuron}") \
-        + (f"_keep{args.t0_keep_thickness}" if args.t0_keep_thickness else "") + ("_krad" if args.t0_kappa_radius_edges else "") + ("_rmin" if args.t0_radius_min_from_data else "")
+    suffix = ("_all" if args.n == 0 else "") + ("" if args.counts == "model" else f"_counts-{args.counts}") + ("" if args.t0_neuron == "independent" else f"_t0n-{args.t0_neuron}")
+    if args.mode == "generated":  # trunk options only name sets with generated trunks
+        suffix += (f"_keep{args.t0_keep_thickness}" if args.t0_keep_thickness else "") + ("_krad" if args.t0_kappa_radius_edges else "") \
+            + ("_rmin" if args.t0_radius_min_from_data else "") + (f"_dir-{Path(args.t0_direction).stem.replace('direction_refit_', '')}" if args.t0_direction else "")
     out = Path(args.out_root) / f"{_dt.datetime.now():%Y-%m-%d_%H%M%S}_{args.mode}{suffix}_seed{args.seed}"
     out.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(out / "trunks.npz", **pack_records(trunks))
@@ -239,6 +268,8 @@ def main() -> None:
     info.update(n_branches=len(trunks), n_spines=int(sum(p["n_spines"] for p in placements)), d_min_nm=bundle["d_min_nm"],
                 d_min_unsatisfied=int(sum(not p["d_min_satisfied"] for p in placements)))
     (out / "generation_info.json").write_text(json.dumps(info, indent=2, default=float), encoding="utf-8")
+    if args.mode == "generated":  # the thresholds actually used (build_webapp_bundle.py --t0-limits)
+        (out / "t0_limits.json").write_text(json.dumps(info["t0_limits"], indent=2, default=float), encoding="utf-8")
     print(f"[generate-tp] {len(trunks)} branches, {info['n_spines']} spines -> {out}", flush=True)
 
 

@@ -71,6 +71,10 @@ def main() -> None:
     parser.add_argument("--max-spines", type=int, default=DEFAULT_LIMITS["max_spines"], help="cap on spines per generated branch (server load)")
     parser.add_argument("--all-categories", action="store_true",
                         help="offer every species / cell type / compartment, also those without a trained T0 group (pooled parameters, with a warning)")
+    parser.add_argument("--t0-limits", type=Path, default=None,
+                        help="t0_limits.json of a generate_tp.py set (kappa threshold per radius class, chain BC) instead of limits.json of the T0 run")
+    parser.add_argument("--t0-keep-thickness", type=int, default=19,
+                        help="a rejected trunk keeps its thickness profile this many attempts (only with per-radius thresholds; 0 = redraw everything)")
     parser.add_argument("--bundle-id", default=None)
     parser.add_argument("--out-root", type=Path, default=REPO_ROOT / "models/webapp")
     args = parser.parse_args()
@@ -83,7 +87,8 @@ def main() -> None:
     root = build_bundle(args.out_root, t0_run=args.t0_run, p0_run=args.p0_run, p0_bundle=args.p0_bundle, spines=spines, bundle_id=args.bundle_id, t0_model=args.t0_model,
                         context_spines=args.context_spines, branches_reference=args.branches_reference, assembly=raw.get("assembly", raw),
                         compute_morphometrics=not args.no_morphometrics, max_spines_per_key=args.max_spines_per_key,
-                        limits={"max_length_nm": args.max_length_um * 1000.0, "max_spines": args.max_spines}, all_categories=args.all_categories)
+                        limits={"max_length_nm": args.max_length_um * 1000.0, "max_spines": args.max_spines}, all_categories=args.all_categories,
+                        t0_limits=args.t0_limits, t0_keep_thickness=args.t0_keep_thickness)
     print(f"[webapp-bundle] done: python scripts/neuron_model/run_webapp.py --bundle {root}", flush=True)
 
 

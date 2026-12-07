@@ -130,3 +130,69 @@ def test_functional_fit_recovers_the_radius_exponent():
     assert shared.length_fast_radius_exponent == 0.0
     assert b["loss_end"] < a["loss_end"]
     assert with_gamma.length_fast_radius_exponent > 0.7
+
+
+# ----------------------------------------------------------------- thin trunks (chain BD, 2026-12-08)
+
+def test_amplitude_hinge_and_round_trip():
+    a = Amplitude(0.1, -1.0, 0.2, {"basal": 0.05}, knot_nm=200.0, beta_thin=1.5)
+    assert a.mean_log("basal", 300.0) == pytest.approx(0.15)                        # above the knot: the old law
+    assert a.mean_log("basal", 100.0) == pytest.approx(0.15 - 1.0 * np.log(100 / 300) + 1.5 * np.log(100 / 200))
+    assert a.mean_log("basal", 400.0) == pytest.approx(0.15 - 1.0 * np.log(4 / 3))
+    b = Amplitude.from_dict(a.to_dict())
+    assert (b.knot_nm, b.beta_thin) == (200.0, 1.5)
+    old = Amplitude.from_dict({"alpha": 0.1, "beta": -1.0, "tau": 0.2, "groups": {}})  # files written before the hinge
+    assert old.knot_nm is None and old.mean_log("basal", 100.0) == pytest.approx(0.1 - np.log(1 / 3))
+    assert "knot_nm" not in Amplitude(0.0).to_dict()
+    m = _truth()
+    m.amplitude, m.functional_radius_edges_nm, m.functional_amplitude_knot_nm = a, (200.0, 300.0), 200.0
+    loaded = DirectionMultiScale.from_dict(m.to_dict())
+    assert loaded.amplitude.beta_thin == 1.5 and tuple(loaded.functional_radius_edges_nm) == (200.0, 300.0) and loaded.functional_amplitude_knot_nm == 200.0
+
+
+def test_radius_strata_with_a_thin_class():
+    from src.neuron_model.trunk_generation.models.direction_functional import stratum_name, stratum_of
+
+    e = (200.0, 300.0)
+    assert stratum_of(10000.0, 150.0, e) == 0 and stratum_of(10000.0, 250.0, e) == 1 and stratum_of(10000.0, 400.0, e) == 2
+    assert stratum_of(60000.0, 150.0, e) == 6
+    assert stratum_name(6, e) == ">=50 um r<200" and stratum_name(4, e) == "20-50 um r200-300"
+    assert stratum_name(3) == "20-50 um r>=300" and stratum_of(30000.0, 400.0) == 3              # default: the old two classes
+
+
+def _thin_branches(model, n, seed):
+    """Radii 110-600 nm, a third of them below 200 nm."""
+    rng = np.random.default_rng(seed)
+    out = []
+    for i in range(n):
+        step = float(rng.choice([250.0, 500.0]))
+        nodes = int(rng.integers(40, 160))
+        r = float(np.exp(rng.uniform(np.log(110.0), np.log(600.0))))
+        k1, k2 = model.sample_bending(nodes, step, "basal", rng, radius_nm=r)
+        out.append(_B(k1, k2, r, step, f"n{i // 10}"))
+    return out
+
+
+def test_functional_fit_recovers_the_amplitude_hinge_of_thin_trunks():
+    """Truth: below 200 nm the bending amplitude grows more slowly than r^-1 (hinge +1.5). A single power law over-bends
+    the thinnest trunks (the BC defect); the hinge fitted on strata with their own class removes it."""
+    truth = _truth()
+    truth.amplitude = Amplitude(0.0, -1.0, 0.25, {}, knot_nm=200.0, beta_thin=1.5)
+    real = _thin_branches(truth, 360, 6)
+    plain, hinge = _truth(), _truth()
+    a = fit_to_functionals(plain, real, n_branches=360, maxfev=200, seed=0, radius_edges=(200.0, 300.0))
+    b = fit_to_functionals(hinge, real, n_branches=360, maxfev=200, seed=0, radius_edges=(200.0, 300.0), amplitude_knot_nm=200.0)
+    assert plain.amplitude.knot_nm is None
+    assert hinge.amplitude.knot_nm == 200.0 and hinge.amplitude.beta_thin > 0.5
+    assert b["loss_end"] < a["loss_end"]
+    assert any(k.endswith("r<200") for k in b["strata"])
+    # the thinnest class: rms bending of the refit model close to the truth, closer than without the hinge
+    r = np.array([np.exp(x.log_radius[0]) for x in real])
+    obs = np.array([real_functionals(x.kappa1, x.kappa2, x.step) for x in real])
+    req = [{"n_nodes": x.n_nodes, "step": x.step, "group": x.group, "radius_nm": float(rr)} for x, rr in zip(real, r)]
+    thin = r < 200
+    err = {}
+    for name, mdl in (("plain", plain), ("hinge", hinge)):
+        sim = FunctionalSimulator(req, seed=11).simulate(mdl.theta, mdl.amplitude, mdl.length_fast_radius_exponent)
+        err[name] = abs(np.nanmedian(sim[thin, 0]) - np.nanmedian(obs[thin, 0]))
+    assert err["hinge"] < err["plain"]

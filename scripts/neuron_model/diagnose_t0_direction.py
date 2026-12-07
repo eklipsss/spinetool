@@ -12,6 +12,10 @@ new fit can be judged in minutes-hours without refitting the whole T0.
         data.branches_root=C:\\Users\\Student\\LipsEkaterina\\data\\minnie65\\preprocessed_branches data.splits=data\\processed\\neuron-model\\splits\\splits_v1.parquet [--refit]
 
 Writes ``<t0-run>/direction_diagnosis/{table_<model>_<split>.csv, summary.json[, direction_refit.json]}``. CPU.
+
+``--radius-edges 200 300`` (strata with a class of the thinnest trunks) and ``--amplitude-knot 200`` (hinge of the bending
+amplitude below 200 nm, ``Amplitude.beta_thin``) - chain BD, 2026-12-08. ``--tag`` names the refit
+(``direction_refit_<tag>.json``); that file can replace the direction of the run in ``generate_tp.py --t0-direction``.
 """
 
 from __future__ import annotations
@@ -43,15 +47,15 @@ from src.neuron_model.trunk_generation.models.direction_functional import (Funct
 from src.neuron_model.trunk_generation.models.t0_statistical import T0Model  # noqa: E402
 
 
-def evaluate(direction, branches, seed: int):
+def evaluate(direction, branches, seed: int, radius_edges=(300.0,)):
     radius = np.array([float(np.median(np.exp(b.log_radius))) for b in branches])
     real = np.array([real_functionals(b.kappa1, b.kappa2, b.step) for b in branches])
-    strata = np.array([stratum_of(b.length, r) for b, r in zip(branches, radius)])
+    strata = np.array([stratum_of(b.length, r, radius_edges) for b, r in zip(branches, radius)])
     neurons = np.array([str(b.neuron) for b in branches])
     req = [{"n_nodes": b.n_nodes, "step": b.step, "group": b.group, "radius_nm": r} for b, r in zip(branches, radius)]
     sim = FunctionalSimulator(req, seed=seed).simulate(direction.theta, direction.amplitude, getattr(direction, "length_fast_radius_exponent", 0.0))
     targets = quantile_targets(real, strata, neurons, seed=seed)
-    return comparison_table(real, strata, sim, strata), quantile_loss(sim, strata, targets)
+    return comparison_table(real, strata, sim, strata, radius_edges), quantile_loss(sim, strata, targets)
 
 
 def main() -> None:
@@ -64,6 +68,9 @@ def main() -> None:
     ap.add_argument("--length-radius", action="store_true",
                     help="refit also the radius exponent of the wiggle scale, l_w (r / 300 nm)^gamma (direction_ms.length_fast_radius_exponent)")
     ap.add_argument("--n-simulated", type=int, default=800)
+    ap.add_argument("--radius-edges", type=float, nargs="+", default=[300.0], help="radius classes of the strata, nm (fit and tables)")
+    ap.add_argument("--amplitude-knot", type=float, default=None, help="fit the hinge slope of the bending amplitude below this radius, nm")
+    ap.add_argument("--tag", default=None, help="name of the refit (default: refit[_length_radius])")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("overrides", nargs="*")
     args = ap.parse_args()
@@ -93,7 +100,7 @@ def main() -> None:
 
     def report(tag, direc):
         for split, branches in sets.items():
-            rows, loss = evaluate(direc, branches, args.seed + 1)
+            rows, loss = evaluate(direc, branches, args.seed + 1, tuple(args.radius_edges))
             pd.DataFrame(rows).to_csv(out / f"table_{tag}_{split}.csv", index=False)
             summary[f"{tag}_{split}_loss"] = loss
             print(f"\n[diag] {tag}, {split}: quantile loss {loss:.1f} (real | direction model with the real radius and length: p10 / median / p90)", flush=True)
@@ -105,13 +112,20 @@ def main() -> None:
     if args.refit:
         new = copy.deepcopy(direction)
         info = fit_to_functionals(new, sets["train"], n_branches=args.n_simulated, maxfev=args.maxfev, seed=args.seed,
-                                  fit_length_radius=args.length_radius, log=lambda s: print(s, flush=True))
-        (out / f"direction_refit{'_length_radius' if args.length_radius else ''}.json").write_text(json.dumps({"direction": new.to_dict(), "fit": info}, indent=2, default=float), encoding="utf-8")
-        tag = "refit_length_radius" if args.length_radius else "refit"
+                                  fit_length_radius=args.length_radius, radius_edges=tuple(args.radius_edges),
+                                  amplitude_knot_nm=args.amplitude_knot, log=lambda s: print(s, flush=True))
+        new.functional_radius_edges_nm = tuple(args.radius_edges)
+        new.functional_amplitude_knot_nm = args.amplitude_knot
+        tag = args.tag or ("refit_length_radius" if args.length_radius else "refit")
+        path = out / (f"direction_refit_{args.tag}.json" if args.tag else f"direction_refit{'_length_radius' if args.length_radius else ''}.json")
+        path.write_text(json.dumps({"direction": new.to_dict(), "fit": info, "t0_run": str(run), "model": chosen}, indent=2, default=float), encoding="utf-8")
+        summary[f"{tag}_file"] = str(path)
         report(tag, new)
         a = new.amplitude
         print(f"\n[diag] {tag}: fast wiggle sd {new.sd_fast:.3g} / {new.length_fast_nm / 1000:.3g} um x (r / 300 nm)^{new.length_fast_radius_exponent:.2f}, node noise {new.noise_sd:.3g}, slow turning L_d {new.restore_nm / 1000:.3g} um, "
-              f"memory {new.drive_length_nm / 1000:.3g} um, amplitude {new.drive_std * 1000:.3g} /um; branch amplitude x exp({a.alpha:.2f}) x r^{a.beta:.2f}, spread x/ {np.exp(a.tau):.2f}", flush=True)
+              f"memory {new.drive_length_nm / 1000:.3g} um, amplitude {new.drive_std * 1000:.3g} /um; branch amplitude x exp({a.alpha:.2f}) x r^{a.beta:.2f}"
+              + (f" x (r / {a.knot_nm:.0f} nm)^{a.beta_thin:+.2f} below {a.knot_nm:.0f} nm" if a.knot_nm else "") + f", spread x/ {np.exp(a.tau):.2f}", flush=True)
+        print(f"-> {path}", flush=True)
     (out / "summary.json").write_text(json.dumps(summary, indent=2, default=float), encoding="utf-8")
     print(f"-> {out}", flush=True)
 

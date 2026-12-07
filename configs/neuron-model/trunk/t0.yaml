@@ -31,3 +31,10 @@ model:
   use_soma_distance: true          # the design of the mean radius profile gets log(1 + soma distance of the branch midpoint), its unknown-indicator and the terminal flag (2026-10-29: distal branches are thin and spine-free, T0 without it gave every branch a typical radius)
   max_iter: 200
   length_bounds_nm: [5000.0, 255500.0]
+  # 2026-12-08 (chain BC): the rejection no longer selects thick trunks. A rejected request keeps its thickness profile
+  # for 19 more attempts, the kappa threshold is per class of the median radius (only relaxed), radius_min from data.
+  # BC: thin share 0.117 / 0.123 (real) against 0.087 before. limits: {} and keep_thickness_attempts: 0 = the old behaviour.
+  limits:
+    kappa_radius_edges_nm: [200.0, 300.0, 500.0]
+    radius_min_from_data: true
+  keep_thickness_attempts: 19

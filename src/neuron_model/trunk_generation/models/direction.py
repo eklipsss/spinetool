@@ -107,23 +107,38 @@ class DirectionParams:
 
 @dataclass
 class Amplitude:
-    """log s_b = alpha + groups[g] + beta * log(r_b / R_REF_NM) + tau * N(0, 1)."""
+    """log s_b = alpha + groups[g] + beta * log(r_b / R_REF_NM) + beta_thin * min(0, log(r_b / knot_nm)) + tau * N(0, 1).
+
+    The hinge term (2026-12-08) bends the radius law below ``knot_nm`` (slope beta + beta_thin there). Chain BC: once the
+    rejection stopped removing curved thin trunks, generated trunks thinner than 200 nm had kappa rms +14 % and tortuosity
+    1.17 against 1.11 while the thicker classes matched, i.e. one power law of r over-predicts the bending of the thinnest
+    branches. ``knot_nm`` None (old files) = no hinge."""
 
     alpha: float
     beta: float = 0.0
     tau: float = 0.0
     groups: Dict[str, float] = field(default_factory=dict)
+    knot_nm: Optional[float] = None
+    beta_thin: float = 0.0
 
     def mean_log(self, group: str, radius_nm: Optional[float]) -> float:
         r = R_REF_NM if radius_nm is None or not np.isfinite(radius_nm) or radius_nm <= 0 else float(radius_nm)
-        return self.alpha + self.groups.get(group, 0.0) + self.beta * math.log(r / R_REF_NM)
+        out = self.alpha + self.groups.get(group, 0.0) + self.beta * math.log(r / R_REF_NM)
+        if self.knot_nm:
+            out += self.beta_thin * min(0.0, math.log(r / float(self.knot_nm)))
+        return out
 
     def to_dict(self) -> Dict[str, Any]:
-        return {"alpha": self.alpha, "beta": self.beta, "tau": self.tau, "groups": dict(self.groups)}
+        d = {"alpha": self.alpha, "beta": self.beta, "tau": self.tau, "groups": dict(self.groups)}
+        if self.knot_nm:
+            d.update(knot_nm=float(self.knot_nm), beta_thin=float(self.beta_thin))
+        return d
 
     @classmethod
     def from_dict(cls, d: Dict[str, Any]) -> "Amplitude":
-        return cls(float(d["alpha"]), float(d.get("beta", 0.0)), float(d.get("tau", 0.0)), {k: float(v) for k, v in d.get("groups", {}).items()})
+        knot = d.get("knot_nm")
+        return cls(float(d["alpha"]), float(d.get("beta", 0.0)), float(d.get("tau", 0.0)), {k: float(v) for k, v in d.get("groups", {}).items()},
+                   float(knot) if knot else None, float(d.get("beta_thin", 0.0)))
 
 
 @dataclass

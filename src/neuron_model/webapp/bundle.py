@@ -361,6 +361,8 @@ def build_bundle(
     limits: Optional[Mapping[str, Any]] = None,
     defaults: Optional[Mapping[str, Any]] = None,
     all_categories: bool = False,
+    t0_limits: Optional[Path] = None,
+    t0_keep_thickness: int = 19,
     log: Callable[[str], None] = functools.partial(print, flush=True),
 ) -> Path:
     """Write ``<out_root>/<bundle_id>/`` from a T0 run, a P0 run and spine mesh folders per library key.
@@ -370,7 +372,11 @@ def build_bundle(
     ``branches_reference``: ``branches.parquet`` of the branch preprocessing (path, folder with it, list of them for several
     datasets, or DataFrame) -> ``reference/trunk_placement.json``. ``spines`` keys: see the module docstring; an ``any`` key is required (the last fallback).
     The trunk conditions offered to the user are those of the trained T0 groups; ``all_categories`` offers every category
-    (an untrained combination then gets the pooled T0 parameters, and the engine warns about it)."""
+    (an untrained combination then gets the pooled T0 parameters, and the engine warns about it).
+    ``t0_limits``: thresholds of the trunk checks instead of ``limits.json`` of the T0 run (``t0_limits.json`` of a
+    ``generate_tp.py`` set: kappa threshold per radius class, chain BC). ``t0_keep_thickness``: a rejected trunk keeps its
+    thickness profile for this many attempts; used only with per-radius thresholds (without them a thin profile whose
+    curvature exceeds the pooled threshold is rejected in every attempt, chain BC), otherwise 0."""
     from ..placement_generation.covariates import CountDesign
     from .metrics import reference_from_branches
 
@@ -386,7 +392,13 @@ def build_bundle(
         raise FileExistsError(f"{root} exists and is not empty: choose another --bundle-id")
     root.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(t0_run / f"t0_{chosen}.json", root / "t0_model.json")
-    shutil.copyfile(t0_run / "limits.json", root / "limits.json")
+    limits_src = Path(t0_limits) if t0_limits is not None else t0_run / "limits.json"
+    shutil.copyfile(limits_src, root / "limits.json")
+    has_radius_limits = bool(json.loads((root / "limits.json").read_text(encoding="utf-8")).get("kappa_max_by_radius"))
+    keep_thickness = int(t0_keep_thickness) if has_radius_limits else 0
+    if t0_keep_thickness and not has_radius_limits:
+        log(f"[webapp-bundle] {limits_src} has no kappa threshold per radius class: trunk rejections redraw the thickness "
+            f"(keep_thickness 0); pass t0_limits.json of a generate_tp set (chain BC) to keep it")
     shutil.copyfile(p0_run / p0_bundle, root / "p0_bundle.json")
     t0 = json.loads((root / "t0_model.json").read_text(encoding="utf-8"))
     p0 = json.loads((root / "p0_bundle.json").read_text(encoding="utf-8"))
@@ -445,7 +457,8 @@ def build_bundle(
                     "context_spines": _source_text(context_spines), "branches_reference": _source_text(branches_reference)},
         "models": {"t0": {"mean": t0.get("mean", {}).get("kind"), "direction": t0.get("direction_mode"), "radius_residual": t0.get("radius_mode"),
                           "direction_fit_target": (t0.get("direction") or {}).get("fit_target"),
-                          "uses_soma_distance": "soma_log_mean" in t0.get("encoder", {}), "length_bounds_nm": length_bounds},
+                          "uses_soma_distance": "soma_log_mean" in t0.get("encoder", {}), "length_bounds_nm": length_bounds,
+                          "keep_thickness_attempts": keep_thickness, "limits_source": str(limits_src), "limits_by_radius": has_radius_limits},
                    "p0": {"count_family": p0["count_model"]["family"], "exposure": p0["count_model"]["exposure"],
                           "neuron_effect": bool(p0["count_model"]["random_effect"]), "sigma_groups": int(p0["count_model"].get("sigma_groups", 1)),
                           "detailed_types": list(p0_subtypes), "position": (p0.get("interaction") or {}).get("kind", "p0"),

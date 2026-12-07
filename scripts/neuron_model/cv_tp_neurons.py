@@ -165,6 +165,7 @@ def run_t0(args, table, pack, folds, out, log):
                      shrinkage_std=float(m["shrinkage_std"]), max_iter=int(m["max_iter"]), length_bounds=tuple(m["length_bounds_nm"]), seed=int(cfg["seed"]),
                      direction=str(m.get("direction", "multiscale")), radius_residual=str(m.get("radius_residual", "multiscale")), train_conditions=None,
                      direction_options=dict(m.get("direction_options") or {}),
+                     limits_options=dict(m.get("limits") or {}), keep_thickness_attempts=int(m.get("keep_thickness_attempts", 0)),
                      log=lambda *a, **k: None)
         rep = res["report"]
         var = rep["variants"][args.t0_mean]

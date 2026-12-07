@@ -159,6 +159,11 @@ class DirectionMultiScale:
     # fit (``functional_fit_length_radius``), the semivariogram stage keeps gamma = 0.
     length_fast_radius_exponent: float = 0.0
     functional_fit_length_radius: bool = False
+    # 2026-12-08 (chain BD): radius classes of the functional-fit strata (default < 300 / >= 300 nm) and the hinge of the
+    # bending amplitude below a knot radius (Amplitude.beta_thin). Chain BC: trunks thinner than 200 nm bent 14 % more
+    # than the real ones once the rejection no longer removed them; the strata had no class of their own for them.
+    functional_radius_edges_nm: Tuple[float, ...] = (300.0,)
+    functional_amplitude_knot_nm: Optional[float] = None
 
     # ------------------------------------------------------------------ pieces
     @property
@@ -329,6 +334,8 @@ class DirectionMultiScale:
             self.info["variogram_estimate"] = {"theta": list(self.theta), "amplitude": self.amplitude.to_dict() if self.amplitude else None}
             self.info["functional_fit"] = fit_to_functionals(self, use, n_branches=self.functional_n_branches, maxfev=self.functional_maxfev, seed=seed,
                                                              fit_length_radius=self.functional_fit_length_radius,
+                                                             radius_edges=tuple(self.functional_radius_edges_nm),
+                                                             amplitude_knot_nm=self.functional_amplitude_knot_nm,
                                                              log=lambda text: print(text, flush=True))
         elif self.fit_target != "variogram":
             raise ValueError(f"unknown fit_target {self.fit_target!r} (variogram | functionals)")
@@ -373,6 +380,8 @@ class DirectionMultiScale:
                 "simulation_corrections": self.simulation_corrections, "amplitude_within_neuron": self.amplitude_within_neuron,
                 "fit_target": self.fit_target, "length_fast_radius_exponent": self.length_fast_radius_exponent,
                 "functional_fit_length_radius": self.functional_fit_length_radius,
+                "functional_radius_edges_nm": [float(v) for v in self.functional_radius_edges_nm],
+                "functional_amplitude_knot_nm": self.functional_amplitude_knot_nm,
                 "amplitude":self.amplitude.to_dict() if self.amplitude else None, "groups": dict(self.groups), "info": self.info}
 
     @classmethod
@@ -383,7 +392,9 @@ class DirectionMultiScale:
                    tilt_min_lag_nm=float(d.get("tilt_min_lag_nm", 0.0)), simulation_corrections=int(d.get("simulation_corrections", 0)),
                    amplitude_within_neuron=bool(d.get("amplitude_within_neuron", False)), fit_target=str(d.get("fit_target", "variogram")),
                    length_fast_radius_exponent=float(d.get("length_fast_radius_exponent", 0.0)),
-                   functional_fit_length_radius=bool(d.get("functional_fit_length_radius", False)))
+                   functional_fit_length_radius=bool(d.get("functional_fit_length_radius", False)),
+                   functional_radius_edges_nm=tuple(float(v) for v in d.get("functional_radius_edges_nm", (300.0,))),
+                   functional_amplitude_knot_nm=(float(d["functional_amplitude_knot_nm"]) if d.get("functional_amplitude_knot_nm") else None))
 
 
 LENGTH_FAST_BOUNDS_NM = (50.0, 20000.0)

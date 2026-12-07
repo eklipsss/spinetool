@@ -138,16 +138,22 @@ def real_functionals(kappa1: np.ndarray, kappa2: np.ndarray, step: float) -> Tup
     return (float(np.log(max(f["kappa_rms_per_nm"], 1e-12))), float(np.log(max(f["tortuosity"] - 1.0, TORT_EPS))), float(f["kappa_autocorr_1um"]))
 
 
-def stratum_of(length_nm: float, radius_nm: float) -> int:
+def stratum_of(length_nm: float, radius_nm: float, radius_edges: Sequence[float] = RADIUS_EDGES) -> int:
     li = int(np.searchsorted(LENGTH_EDGES, length_nm, side="right"))
-    ri = int(np.searchsorted(RADIUS_EDGES, radius_nm, side="right"))
-    return li * (len(RADIUS_EDGES) + 1) + ri
+    ri = int(np.searchsorted(radius_edges, radius_nm, side="right"))
+    return li * (len(radius_edges) + 1) + ri
 
 
-def stratum_name(code: int) -> str:
+def radius_class_names(radius_edges: Sequence[float] = RADIUS_EDGES) -> List[str]:
+    e = [int(round(v)) for v in radius_edges]
+    return [f"r<{e[0]}"] + [f"r{a}-{b}" for a, b in zip(e[:-1], e[1:])] + [f"r>={e[-1]}"]
+
+
+def stratum_name(code: int, radius_edges: Sequence[float] = RADIUS_EDGES) -> str:
     lnames = ("<20 um", "20-50 um", ">=50 um")
-    rnames = ("r<300", "r>=300")
-    return f"{lnames[code // 2]} {rnames[code % 2]}"
+    rnames = radius_class_names(radius_edges)
+    k = len(rnames)
+    return f"{lnames[code // k]} {rnames[code % k]}"
 
 
 @dataclass
@@ -177,7 +183,7 @@ def _gauss_from_normals(w: np.ndarray, n: int, step: float, sd: float, length_nm
 class FunctionalSimulator:
     """Common-random-number simulator of the three direction functionals for a fixed set of branch requests."""
 
-    def __init__(self, requests: Sequence[Dict[str, Any]], seed: int = 0):
+    def __init__(self, requests: Sequence[Dict[str, Any]], seed: int = 0, radius_edges: Sequence[float] = RADIUS_EDGES):
         rng = np.random.default_rng(seed)
         self.chains: List[_Chain] = []
         for r in requests:
@@ -187,7 +193,7 @@ class FunctionalSimulator:
                                       rng.standard_normal(2), rng.standard_normal((burn + n, 2)),
                                       rng.standard_normal((2, 4 * n)) + 1j * rng.standard_normal((2, 4 * n)),
                                       rng.standard_normal((n, 2)), float(rng.standard_normal())))
-        self.strata = np.array([stratum_of((r["n_nodes"] - 1) * r["step"], r["radius_nm"]) for r in requests])
+        self.strata = np.array([stratum_of((r["n_nodes"] - 1) * r["step"], r["radius_nm"], radius_edges) for r in requests])
 
     def tangents(self, c: _Chain, theta: Sequence[float], amp: Amplitude, length_exponent: float = 0.0) -> np.ndarray:
         from scipy.signal import lfilter
@@ -253,7 +259,8 @@ def quantile_loss(sim: np.ndarray, strata: np.ndarray, targets: Dict[int, Dict[s
     return total
 
 
-def comparison_table(real: np.ndarray, real_strata: np.ndarray, sim: np.ndarray, sim_strata: np.ndarray) -> List[Dict[str, Any]]:
+def comparison_table(real: np.ndarray, real_strata: np.ndarray, sim: np.ndarray, sim_strata: np.ndarray,
+                     radius_edges: Sequence[float] = RADIUS_EDGES) -> List[Dict[str, Any]]:
     """Per stratum and functional: medians and p10 / p90 of real vs simulated branches (for the log / report)."""
     rows = []
     for s in np.unique(real_strata):
@@ -261,7 +268,7 @@ def comparison_table(real: np.ndarray, real_strata: np.ndarray, sim: np.ndarray,
         if len(a) < 5 or len(b) < 5:
             continue
         for k, name in enumerate(FUNCTIONAL_NAMES):
-            rows.append({"stratum": stratum_name(int(s)), "functional": name, "n_real": int(len(a)), "n_sim": int(len(b)),
+            rows.append({"stratum": stratum_name(int(s), radius_edges), "functional": name, "n_real": int(len(a)), "n_sim": int(len(b)),
                          "real_p10": float(np.nanquantile(a[:, k], 0.1)), "real_median": float(np.nanmedian(a[:, k])), "real_p90": float(np.nanquantile(a[:, k], 0.9)),
                          "sim_p10": float(np.nanquantile(b[:, k], 0.1)), "sim_median": float(np.nanmedian(b[:, k])), "sim_p90": float(np.nanquantile(b[:, k], 0.9))})
     return rows
@@ -271,14 +278,19 @@ SIMPLEX_STEP = 0.3   # initial Nelder-Mead simplex: +0.3 on every coordinate (lo
 
 
 def fit_to_functionals(model, branches: Sequence[Any], *, n_branches: int = 800, maxfev: int = 400, seed: int = 0,
-                       fit_length_radius: bool = False, log=None) -> Dict[str, Any]:
+                       fit_length_radius: bool = False, radius_edges: Sequence[float] = RADIUS_EDGES,
+                       amplitude_knot_nm: Optional[float] = None, log=None) -> Dict[str, Any]:
     """Refit ``model`` (a fitted ``DirectionMultiScale``) in place to the per-branch functional distributions of ``branches``
     (T0Branch-like: kappa1, kappa2, log_radius, step, group, neuron). Returns the fit info (loss before / after, tables).
 
     ``fit_length_radius``: a 10th parameter, the radius exponent gamma of the Gaussian wiggle scale
     (``DirectionMultiScale.length_fast_radius_exponent``), started at the model's value. The initial simplex is explicit
     (``SIMPLEX_STEP`` on every coordinate): scipy's default (5 % of each coordinate, 0.00025 for a zero) gave steps from
-    0.0003 (gamma = 0) to 0.6 (log of a 1e-5 noise sd)."""
+    0.0003 (gamma = 0) to 0.6 (log of a 1e-5 noise sd).
+
+    ``radius_edges``: radius classes of the strata (default < 300 / >= 300 nm; chain BD: 200, 300 so that the thinnest
+    trunks are a target of their own). ``amplitude_knot_nm``: one more parameter, the hinge slope ``beta_thin`` of the
+    bending amplitude below this radius (``Amplitude``), started at the model's value (0 when it had no hinge)."""
     from scipy.optimize import minimize
 
     log = log or (lambda *_: None)
@@ -286,27 +298,38 @@ def fit_to_functionals(model, branches: Sequence[Any], *, n_branches: int = 800,
     rng = np.random.default_rng(seed)
     real = np.array([real_functionals(b.kappa1, b.kappa2, b.step) for b in use])
     radius = np.array([float(np.median(np.exp(b.log_radius))) for b in use])
-    strata = np.array([stratum_of(b.length, r) for b, r in zip(use, radius)])
+    radius_edges = tuple(float(v) for v in radius_edges)
+    strata = np.array([stratum_of(b.length, r, radius_edges) for b, r in zip(use, radius)])
     neurons = np.array([str(getattr(b, "neuron", None) or i) for i, b in enumerate(use)])
     targets = quantile_targets(real, strata, neurons, seed=seed)
     # simulated requests: a stratified subset of the training branches (their step, nodes, group, real radius)
     pick = rng.choice(len(use), size=min(n_branches, len(use)), replace=False)
     requests = [{"n_nodes": use[i].n_nodes, "step": use[i].step, "group": use[i].group, "radius_nm": radius[i]} for i in pick]
-    sim = FunctionalSimulator(requests, seed=seed + 1)
+    sim = FunctionalSimulator(requests, seed=seed + 1, radius_edges=radius_edges)
     amp0 = model.amplitude or Amplitude(0.0)
     groups = dict(amp0.groups)
     gamma0 = float(getattr(model, "length_fast_radius_exponent", 0.0) or 0.0)
     x0 = np.r_[np.log(np.maximum(model.theta, 1e-12)), amp0.alpha, amp0.beta, math.log(max(amp0.tau, 1e-3))]
     lo = np.r_[np.log([1e-4, 100.0, 1e-9, 300.0, 1000.0, 1e-5]), -6.0, -4.0, math.log(1e-3)]
     hi = np.r_[np.log([2.0, 5000.0, 1e-2, 5e4, MAX_RESTORE_NM, 1.0]), 6.0, 4.0, math.log(3.0)]
+    i_gamma = i_thin = None
     if fit_length_radius:
+        i_gamma = len(x0)
         x0, lo, hi = np.r_[x0, gamma0], np.r_[lo, -2.0], np.r_[hi, 3.0]
+    knot = float(amplitude_knot_nm) if amplitude_knot_nm else None
+    if knot:
+        i_thin = len(x0)
+        thin0 = float(amp0.beta_thin) if amp0.knot_nm else 0.0
+        x0, lo, hi = np.r_[x0, thin0], np.r_[lo, -4.0], np.r_[hi, 4.0]
+    elif amp0.knot_nm:  # keep an existing hinge fixed
+        knot = float(amp0.knot_nm)
     x0 = np.clip(x0, lo + 1e-9, hi - 1e-9)
 
     def unpack(x):
         x = np.clip(x, lo, hi)
-        gamma = float(x[9]) if fit_length_radius else gamma0
-        return np.exp(x[:6]), Amplitude(float(x[6]), float(x[7]), float(math.exp(x[8])), groups), gamma
+        gamma = float(x[i_gamma]) if i_gamma is not None else gamma0
+        thin = float(x[i_thin]) if i_thin is not None else float(amp0.beta_thin)
+        return np.exp(x[:6]), Amplitude(float(x[6]), float(x[7]), float(math.exp(x[8])), groups, knot, thin if knot else 0.0), gamma
 
     calls = {"n": 0}
 
@@ -321,7 +344,8 @@ def fit_to_functionals(model, branches: Sequence[Any], *, n_branches: int = 800,
     start = loss(x0)
     sim_start = sim.simulate(*unpack(x0))
     log(f"[t0-direction] functional fit: {len(use)} branches ({len(targets)} strata), {len(requests)} simulated, "
-        f"{len(x0)} parameters{' (with the radius exponent of the wiggle scale)' if fit_length_radius else ''}; start loss {start:.1f}")
+        f"{len(x0)} parameters{' (with the radius exponent of the wiggle scale)' if fit_length_radius else ''}"
+        f"{f' (with the amplitude hinge below {knot:.0f} nm)' if i_thin is not None else ''}, radius classes {radius_class_names(radius_edges)}; start loss {start:.1f}")
     simplex = np.vstack([x0] + [x0 + SIMPLEX_STEP * np.eye(len(x0))[k] for k in range(len(x0))])
     res = minimize(loss, x0, method="Nelder-Mead", options={"maxfev": int(maxfev), "xatol": 1e-3, "fatol": 1e-2, "adaptive": True,
                                                               "initial_simplex": simplex})
@@ -330,10 +354,14 @@ def fit_to_functionals(model, branches: Sequence[Any], *, n_branches: int = 800,
     model.amplitude = amp
     model.length_fast_radius_exponent = float(gamma)
     sim_end = sim.simulate(theta, amp, gamma)
-    info = {"target": "functional_quantiles", "n_branches": len(use), "n_simulated": len(requests), "strata": {stratum_name(s): {"n": t["n"], "n_neurons": t["n_neurons"]} for s, t in targets.items()},
+    info = {"target": "functional_quantiles", "n_branches": len(use), "n_simulated": len(requests), "radius_edges_nm": list(radius_edges),
+            "amplitude_knot_nm": knot, "amplitude_beta_thin": float(amp.beta_thin),
+            "strata": {stratum_name(s, radius_edges): {"n": t["n"], "n_neurons": t["n_neurons"]} for s, t in targets.items()},
             "loss_start": float(start), "loss_end": float(res.fun), "n_evaluations": int(calls["n"]), "converged": bool(res.success),
             "fit_length_radius": bool(fit_length_radius), "length_fast_radius_exponent": float(gamma),
-            "table_start": comparison_table(real, strata, sim_start, sim.strata), "table_end": comparison_table(real, strata, sim_end, sim.strata)}
+            "table_start": comparison_table(real, strata, sim_start, sim.strata, radius_edges),
+            "table_end": comparison_table(real, strata, sim_end, sim.strata, radius_edges)}
     log(f"[t0-direction] functional fit: loss {start:.1f} -> {res.fun:.1f} after {calls['n']} evaluations"
-        + (f"; wiggle scale {theta[1] / 1000:.3g} um x (r / 300 nm)^{gamma:.2f}" if fit_length_radius else ""))
+        + (f"; wiggle scale {theta[1] / 1000:.3g} um x (r / 300 nm)^{gamma:.2f}" if fit_length_radius else "")
+        + (f"; amplitude r^{amp.beta:.2f}, extra slope {amp.beta_thin:+.2f} below {knot:.0f} nm" if i_thin is not None else ""))
     return info
