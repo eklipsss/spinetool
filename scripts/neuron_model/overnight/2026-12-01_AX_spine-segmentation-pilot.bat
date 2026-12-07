@@ -30,6 +30,9 @@ rem   train  AX5-AX7 only (reuses the samples of a previous prep / real run; sto
 rem   denspine  AX7 only (2026-12-05: AX7 of the train run failed on a broken index left by the earlier full-disk run)
 rem   boundary  AX8 only (2026-12-06: where R10 / S / S2R10 disagree with the reference: border or whole spines; GPU for the
 rem             predictions, ~1 h; needs the trained runs and both sample indices)
+rem   border    AX9 only (2026-12-07: move the predicted spine border by delta nm; delta chosen by 2-fold cross-fitting over
+rem             DenSpineEM dendrites on the point IoU, held-out scores against delta = 0; the delta chosen on all dendrites
+rem             applied unchanged to Minnie65 val branches with VORTEX synapses; GPU for the predictions, ~1 h)
 rem   (none) everything
 rem Log: scripts\neuron_model\overnight\2026-12-01_AX_spine-segmentation-pilot.bat prep > logs_AX_prep.txt 2>&1
 rem      scripts\neuron_model\overnight\2026-12-01_AX_spine-segmentation-pilot.bat train > logs_AX_train.txt 2>&1
@@ -70,6 +73,7 @@ if /i "%MODE%"=="train" (
 )
 if /i "%MODE%"=="denspine" goto :ax6
 if /i "%MODE%"=="boundary" goto :ax6
+if /i "%MODE%"=="border" goto :ax6
 set T0N=
 for /f "delims=" %%d in ('dir /b /ad /o-n %RUNS%\*_t0-neuron 2^>nul') do (if not defined T0N set T0N=%RUNS%\%%d)
 if not defined T0N (echo NO T0 run with the neuron effect & goto :end)
@@ -147,6 +151,7 @@ for %%n in (r10 s s2r10) do (
 )
 if /i "%MODE%"=="denspine" goto :ax7
 if /i "%MODE%"=="boundary" goto :ax8
+if /i "%MODE%"=="border" goto :ax9
 echo ===== [AX6] evaluation of the last checkpoints on all val branches with spines ===== %date% %time%
 python scripts\neuron_model\evaluate_spine_segmentation.py --index %REAL% --split val --min-spines 1 !PRED! ^
   --pair s2r10:r10 --pair s:r10 --pair r10:spines --pair s2r10:spines --pair s:neurd --operator-cache %OPS% --out %SEG%\evaluation_val
@@ -184,6 +189,20 @@ python scripts\neuron_model\diagnose_spine_boundaries.py --index %SAMPLES%\index
   --pair r10:s --pair s2r10:s --pair s2r10:r10 --operator-cache %OPS% --out %SEG%\boundaries_denspine
 python scripts\neuron_model\diagnose_spine_boundaries.py --index %REAL% --split val --max-samples 1500 !PREDM! ^
   --predictor neurd=label:vertex_label_alt --pair r10:s --pair s2r10:s --pair s2r10:r10 --operator-cache %OPS% --out %SEG%\boundaries_minnie65_val
+
+:ax9
+if /i not "%MODE%"=="border" goto :end
+echo ===== [AX9] moving the predicted spine border: delta chosen on held-out DenSpineEM dendrites ===== %date% %time%
+rem AX8: the errors of S on DenSpineEM sit at the border (spine continued into the shaft), R10 sets the base too high on
+rem Minnie65. Rule fixed in advance: grid -150..300 nm, 2 folds of dendrites (seed 0), delta maximising the point IoU on
+rem the other fold; cross-fitted held-out score against delta = 0 (paired neuron bootstrap). Transfer: the delta chosen
+rem on all DenSpineEM dendrites, unchanged, on Minnie65 val branches with VORTEX synapses (recall / false rate).
+if not defined PREDM (echo NO trained runs found & goto :end)
+python scripts\neuron_model\calibrate_spine_border.py --index %SAMPLES%\index_denspine.parquet --split test --min-spines 1 !PREDM! ^
+  --reference points vertex_label --select points:iou_spine --folds 2 --seed 0 --operator-cache %OPS% --out %SEG%\border_denspine
+if errorlevel 1 (echo AX9 DENSPINE FAILED & goto :end)
+python scripts\neuron_model\calibrate_spine_border.py --index %REAL% --split val --synapse-only !PREDM! ^
+  --reference synapse vertex_label vertex_label_alt --select none --fixed-from %SEG%\border_denspine\chosen.json --operator-cache %OPS% --out %SEG%\border_minnie65_val
 
 :end
 echo ===== chain AX done ===== %date% %time%

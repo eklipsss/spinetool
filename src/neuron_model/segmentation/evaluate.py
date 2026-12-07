@@ -65,6 +65,29 @@ def run_predictions(run_dir: Path, paths: Sequence[str], device=None, checkpoint
     return out
 
 
+def score_sample(s: Mapping, pred: np.ndarray, ref: str, mass: np.ndarray, adj, min_vertices: int = 10, iou_threshold: float = 0.5) -> Optional[Dict[str, Any]]:
+    """Scores of one predicted spine mask on one sample against one reference (None: the sample has no such reference).
+    ``ref``: a labelling key, ``synapse`` (the VORTEX points only) or ``points`` (labelled points of an external set)."""
+    if ref == "points":  # labelled points of an external set (DenSpineEM): the point IoU of Gu et al. 2025
+        if "eval_xyz" not in s:
+            return None
+        from scipy.spatial import cKDTree
+
+        from .metrics import semantic_scores
+
+        _, nearest = cKDTree(np.asarray(s["vertices"], float)).query(np.asarray(s["eval_xyz"], float))
+        return semantic_scores(np.asarray(pred, bool)[nearest], np.asarray(s["eval_label"]) > 0, np.ones(len(nearest)))
+    if ref == "synapse":
+        if "synapse_xyz" not in s:
+            return None
+        r = evaluate_prediction(pred, {**s, "vertex_label": np.zeros(len(pred), int)}, mass, adjacency=adj, min_vertices=min_vertices)
+        return {k: v for k, v in r.items() if k.startswith(("n_syn", "syn_"))}
+    if ref in s:
+        return evaluate_prediction(pred, {k: v for k, v in s.items() if not k.startswith("synapse")}, mass, label_key=ref, adjacency=adj,
+                                   min_vertices=min_vertices, iou_threshold=iou_threshold)
+    return None
+
+
 def per_sample_rows(paths: Sequence[str], neurons: Sequence[str], predictions: Mapping[str, Mapping[str, np.ndarray]], references: Sequence[str],
                     operator_cache: Optional[str] = None, k_eig: int = 128, min_vertices: int = 10, iou_threshold: float = 0.5) -> pd.DataFrame:
     """One row per (sample, predictor, reference); reference ``synapse`` = the VORTEX points only."""
@@ -74,28 +97,10 @@ def per_sample_rows(paths: Sequence[str], neurons: Sequence[str], predictions: M
         mass = vertex_areas(s["vertices"], s["faces"])  # the same weights for every predictor (no eigen solve needed)
         adj = vertex_adjacency(len(s["vertices"]), s["faces"])
         for name, preds in predictions.items():
-            pred = preds[path]
             for ref in references:
-                if ref == "points":  # labelled points of an external set (DenSpineEM): the point IoU of Gu et al. 2025
-                    if "eval_xyz" not in s:
-                        continue
-                    from scipy.spatial import cKDTree
-
-                    from .metrics import semantic_scores
-
-                    _, nearest = cKDTree(np.asarray(s["vertices"], float)).query(np.asarray(s["eval_xyz"], float))
-                    r = semantic_scores(np.asarray(pred, bool)[nearest], np.asarray(s["eval_label"]) > 0, np.ones(len(nearest)))
-                elif ref == "synapse":
-                    if "synapse_xyz" not in s:
-                        continue
-                    r = evaluate_prediction(pred, {**s, "vertex_label": np.zeros(len(pred), int)}, mass, adjacency=adj, min_vertices=min_vertices)
-                    r = {k: v for k, v in r.items() if k.startswith(("n_syn", "syn_"))}
-                elif ref in s:
-                    r = evaluate_prediction(pred, {k: v for k, v in s.items() if not k.startswith("synapse")}, mass, label_key=ref, adjacency=adj,
-                                            min_vertices=min_vertices, iou_threshold=iou_threshold)
-                else:
-                    continue
-                rows.append({"path": path, "neuron_id": str(neuron), "predictor": name, "reference": ref, **r})
+                r = score_sample(s, preds[path], ref, mass, adj, min_vertices, iou_threshold)
+                if r is not None:
+                    rows.append({"path": path, "neuron_id": str(neuron), "predictor": name, "reference": ref, **r})
     return pd.DataFrame(rows)
 
 

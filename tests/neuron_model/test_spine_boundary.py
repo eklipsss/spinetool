@@ -80,3 +80,47 @@ def test_bootstrap_over_neurons_and_pairs():
     assert abs(a["cover_base"] - 1) < 1e-9
     d = res["pairs"].set_index("metric").loc["cover_base"]
     assert d["diff"] > 0.5 and d["lo"] > 0
+
+
+# ---------------------------------------------------------------- moving the predicted border (border_calibration.py)
+def test_shift_border_moves_the_base_both_ways_and_keeps_zero():
+    from src.neuron_model.segmentation.boundary import shift_border
+
+    v, f = grid()
+    pred = disc(v, 2000, 2000, 600)
+    sd = signed_border_distance(edge_graph(v, f), pred)
+    assert (shift_border(pred, sd, 0.0) == pred).all()
+    inner, outer = shift_border(pred, sd, 200.0), shift_border(pred, sd, -200.0)
+    assert inner.sum() < pred.sum() < outer.sum() and (inner <= pred).all() and (pred <= outer).all()
+    # about a 200 nm ring removed / added (grid metric: within one grid step)
+    r_in = np.hypot(v[inner, 0] - 2000, v[inner, 1] - 2000).max()
+    r_out = np.hypot(v[outer, 0] - 2000, v[outer, 1] - 2000).max()
+    assert 330 <= r_in <= 450 and 750 <= r_out <= 870
+    # a predicted spine shallower than delta disappears
+    small = disc(v, 2000, 2000, 120)
+    assert not shift_border(small, signed_border_distance(edge_graph(v, f), small), 200.0).any()
+
+
+def test_cross_fitted_delta_recovers_a_systematic_border_offset(tmp_path):
+    """Predictor = truth widened by 150 nm into the shaft on every sample: the chosen delta is ~150 nm on every fold and
+    the held-out IoU rises to ~1, while the honest predictor keeps delta 0."""
+    from src.neuron_model.segmentation.border_calibration import border_rows, cross_fit, paired_against_zero
+    from src.neuron_model.segmentation.samples import save_sample
+
+    v, f = grid(61)
+    rng = np.random.default_rng(0)
+    paths, neurons, wide, exact = [], [], {}, {}
+    for i in range(12):
+        cx, cy = rng.uniform(800, 2200, 2)
+        truth = disc(v, cx, cy, 500)
+        p = save_sample(tmp_path / f"s{i}.npz", v, f, truth.astype(int), {"i": i})
+        paths.append(str(p))
+        neurons.append(f"n{i // 2}")
+        wide[str(p)] = disc(v, cx, cy, 650)
+        exact[str(p)] = truth
+    rows = border_rows(paths, neurons, {"wide": wide, "exact": exact}, ["vertex_label"], deltas=[-100.0, 0.0, 50.0, 100.0, 150.0, 200.0])
+    cf = cross_fit(rows, "wide", "vertex_label", "iou_spine", k=2, seed=1)
+    assert all(d in (100.0, 150.0, 200.0) for d in cf["fold_deltas"].values()) and cf["delta_all"] in (100.0, 150.0, 200.0)
+    p = paired_against_zero(cf["crossfit_rows"], rows, "wide", n_boot=200).set_index("metric")
+    assert p.loc["iou_spine", "value"] > 0.9 > p.loc["iou_spine", "value_zero"] and p.loc["iou_spine", "lo"] > 0
+    assert cross_fit(rows, "exact", "vertex_label", "iou_spine", k=2, seed=1)["delta_all"] == 0.0

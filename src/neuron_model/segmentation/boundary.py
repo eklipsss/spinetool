@@ -214,3 +214,18 @@ def bootstrap(frames: Dict[str, pd.DataFrame], n_boot: int = 1000, seed: int = 0
             lo, hi = np.nanquantile(dlt, [0.025, 0.975])
             prow.append({"a": a, "b": b, "metric": c, "diff": float(pa[c] - pb[c]), "lo": lo, "hi": hi})
     return {"summary": pd.DataFrame(ci), "pairs": pd.DataFrame(prow)}
+
+
+# ---------------------------------------------------------------- moving the predicted border (post-processing)
+def shift_border(pred: np.ndarray, sdist_pred: np.ndarray, delta_nm: float) -> np.ndarray:
+    """Predicted spine mask with its border moved by ``delta_nm`` along the mesh: ``delta`` > 0 moves it INTO the spine
+    (vertices of a predicted spine closer than ``delta`` to the shaft become shaft: a spine is a protrusion, its only
+    border with the shaft is at the base, so the base moves up the neck; a predicted spine shallower than ``delta`` is
+    removed), ``delta`` < 0 moves it into the shaft (shaft vertices closer than ``|delta|`` to a predicted spine become
+    spine). ``sdist_pred`` = ``signed_border_distance(graph, pred)``; where it is NaN (one class only) the mask is kept."""
+    p = np.asarray(pred, bool)
+    d = np.asarray(sdist_pred, float)
+    ok = np.isfinite(d)
+    out = p.copy()
+    out[ok] = np.where(p[ok], d[ok] >= delta_nm, d[ok] > delta_nm)
+    return out
