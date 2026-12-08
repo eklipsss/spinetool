@@ -6,7 +6,10 @@
         --pair S2R10:R10 --pair S:R10 --out runs/analysis/neuron-model/<date>_spine-seg-eval
 
 References: ``vertex_label`` (spines/; DenSpineEM: manual), ``vertex_label_alt`` (NEURD), ``synapse`` (VORTEX points),
-``points`` (DenSpineEM labelled points: the point IoU of Gu et al. 2025; use ``--reference vertex_label points`` there). ``--synapse-only``
+``points`` (DenSpineEM labelled points: the point IoU of Gu et al. 2025; use ``--reference vertex_label points`` there).
+``--shift NEW=BASE:VALUE`` adds predictor NEW = BASE with its spine border moved along the mesh (``shift_border``; VALUE nm,
+> 0 towards the head, or ``chosen.json`` of ``calibrate_spine_border.py`` = the delta chosen on all its neurons, e.g. S at
+200 nm after AX9): ``--shift S_b=S:<border_denspine>/chosen.json --pair S_b:S``. ``--synapse-only``
 keeps only samples with synapse points (the independent reference; fast). Writes per_sample.csv, summary.csv,
 pairs.csv, summary.md.
 """
@@ -29,10 +32,12 @@ sys.path.insert(0, str(REPO_ROOT))
 
 from src.neuron_model.segmentation.evaluate import (  # noqa: E402
     bootstrap_summary,
+    border_delta,
     label_predictions,
     paired_difference,
     per_sample_rows,
     run_predictions,
+    shifted_predictions,
     summary_markdown,
 )
 
@@ -45,6 +50,7 @@ def main() -> None:
     ap.add_argument("--max-vertices", type=int, default=120000)
     ap.add_argument("--synapse-only", action="store_true")
     ap.add_argument("--predictor", action="append", required=True, help="NAME=label:<key> or NAME=run:<dir>[@checkpoint]")
+    ap.add_argument("--shift", action="append", default=[], help="NEW=BASE:VALUE, VALUE nm or chosen.json[#name] (border shift of BASE)")
     ap.add_argument("--reference", nargs="*", default=["vertex_label", "vertex_label_alt", "synapse"])
     ap.add_argument("--pair", action="append", default=[], help="A:B (paired difference A - B)")
     ap.add_argument("--operator-cache", default=None)
@@ -81,15 +87,31 @@ def main() -> None:
         else:
             ap.error(f"--predictor {spec!r}: label:<key> or run:<dir>")
         print(f"predictor {name}: done", flush=True)
+    shifts = {}
+    for spec in args.shift:
+        new, _, rest = spec.partition("=")
+        base, _, value = rest.partition(":")
+        if base not in preds or not value:
+            ap.error(f"--shift {spec!r}: NEW=BASE:VALUE with BASE one of {sorted(preds)}")
+        delta = border_delta(value, base)
+        preds[new] = shifted_predictions(paths, preds[base], delta)
+        shifts[new] = {"base": base, "delta_nm": delta, "source": value}
+        print(f"predictor {new}: {base} with the border moved by {delta:+g} nm", flush=True)
     rows = per_sample_rows(paths, neurons, preds, args.reference, args.operator_cache, args.k_eig)
     args.out.mkdir(parents=True, exist_ok=True)
     rows.to_csv(args.out / "per_sample.csv", index=False)
+    if shifts:
+        import json
+
+        (args.out / "border_shifts.json").write_text(json.dumps(shifts, indent=2), encoding="utf-8")
     summary = bootstrap_summary(rows, args.n_boot)
     summary.to_csv(args.out / "summary.csv", index=False)
     pairs = pd.concat([paired_difference(rows, *p.split(":"), n_boot=args.n_boot) for p in args.pair], ignore_index=True) if args.pair else None
     if pairs is not None:
         pairs.to_csv(args.out / "pairs.csv", index=False)
     md = summary_markdown(summary, pairs)
+    if shifts:
+        md += "\n" + "\n".join(f"- `{n}` = `{c['base']}` со сдвигом границы {c['delta_nm']:+g} нм ({c['source']})" for n, c in shifts.items()) + "\n"
     (args.out / "summary.md").write_text(md, encoding="utf-8")
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # Windows cp1251 console: the summary has U+2212

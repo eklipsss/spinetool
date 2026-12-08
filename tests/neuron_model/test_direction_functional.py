@@ -196,3 +196,50 @@ def test_functional_fit_recovers_the_amplitude_hinge_of_thin_trunks():
         sim = FunctionalSimulator(req, seed=11).simulate(mdl.theta, mdl.amplitude, mdl.length_fast_radius_exponent)
         err[name] = abs(np.nanmedian(sim[thin, 0]) - np.nanmedian(obs[thin, 0]))
     assert err["hinge"] < err["plain"]
+
+
+# ----------------------------------------------------------------- slow drift by radius (after chain BD, 2026-12-08)
+
+def _real_scale_truth(delta=0.0):
+    """Parameters of the BD hinge refit (slow drift comparable to the fast wiggle, as in the data)."""
+    m = DirectionMultiScale(sd_fast=0.375, length_fast_nm=2030.0, noise_sd=1e-5, drive_std=1.2e-4, drive_length_nm=5100.0, restore_nm=7800.0,
+                            amplitude=Amplitude(-0.54, -0.77, 0.25, {}))
+    m.slow_radius_exponent = delta
+    return m
+
+
+def test_slow_radius_exponent_lowers_the_tortuosity_of_long_thin_trunks_and_round_trips():
+    """delta scales only the slow drift: long thin trunks wander less, their rms bending changes much less."""
+    from src.neuron_model.trunk_generation.models.direction_ms import slow_factor
+
+    assert slow_factor(0.0, 100.0) == 1.0 and slow_factor(1.0, None) == 1.0 and slow_factor(1.0, 150.0) == pytest.approx(0.5)
+    base, slow = _real_scale_truth(0.0), _real_scale_truth(1.5)
+    req = [{"n_nodes": 240, "step": 250.0, "group": "basal", "radius_nm": 160.0} for _ in range(200)]
+    sim = FunctionalSimulator(req, seed=2)
+    a, b = sim.simulate_model(base), sim.simulate_model(slow)
+    d_tort = np.nanmedian(b[:, 1]) - np.nanmedian(a[:, 1])
+    d_kappa = np.nanmedian(b[:, 0]) - np.nanmedian(a[:, 0])
+    assert d_tort < -0.2 and abs(d_kappa) < abs(d_tort)
+    thick = FunctionalSimulator([{**r, "radius_nm": 300.0} for r in req], seed=2)  # at the reference radius delta changes nothing
+    assert np.allclose(thick.simulate_model(base), thick.simulate_model(slow), equal_nan=True)
+    rng = np.random.default_rng(0)  # generation follows the simulator
+    gen = np.array([real_functionals(*slow.sample_bending(240, 250.0, "basal", rng, radius_nm=160.0), 250.0) for _ in range(200)])
+    assert np.nanmedian(gen[:, 1]) == pytest.approx(np.nanmedian(b[:, 1]), abs=0.15)
+    loaded = DirectionMultiScale.from_dict(slow.to_dict())
+    assert loaded.slow_radius_exponent == 1.5
+    old = slow.to_dict()
+    old.pop("slow_radius_exponent")
+    assert DirectionMultiScale.from_dict(old).slow_radius_exponent == 0.0     # files written before 2026-12-08
+
+
+def test_functional_fit_recovers_the_slow_radius_exponent():
+    """Truth: the slow drift grows with the radius faster than the local bending (delta = 1.5). The fit with delta finds
+    delta > 0 and a lower loss than the fit where one amplitude scales both."""
+    truth = _real_scale_truth(1.5)
+    real = _thin_branches(truth, 360, 8)
+    plain, slow = _real_scale_truth(0.0), _real_scale_truth(0.0)
+    a = fit_to_functionals(plain, real, n_branches=360, maxfev=200, seed=0, radius_edges=(200.0, 300.0))
+    b = fit_to_functionals(slow, real, n_branches=360, maxfev=200, seed=0, radius_edges=(200.0, 300.0), fit_slow_radius=True)
+    assert plain.slow_radius_exponent == 0.0 and b["fit_slow_radius"]
+    assert slow.slow_radius_exponent > 0.5
+    assert b["loss_end"] < a["loss_end"]

@@ -124,6 +124,37 @@ def label_predictions(paths: Sequence[str], key: str) -> Dict[str, np.ndarray]:
     return out
 
 
+def border_delta(value: str, base: str) -> float:
+    """delta (nm) of a border shift: a number, or ``chosen.json`` of ``calibrate_spine_border.py`` (the delta chosen on
+    all its neurons for predictor ``base``; ``<file>#<name>`` takes another predictor of that file)."""
+    try:
+        return float(value)
+    except ValueError:
+        pass
+    import json
+
+    file, _, key = value.partition("#")
+    chosen = json.loads(Path(file).read_text(encoding="utf-8"))["chosen"]
+    key = key or base
+    if key not in chosen:
+        raise KeyError(f"{file}: no predictor {key!r} (has {sorted(chosen)})")
+    return float(chosen[key]["delta_all"])
+
+
+def shifted_predictions(paths: Sequence[str], preds: Mapping[str, np.ndarray], delta_nm: float) -> Dict[str, np.ndarray]:
+    """The predicted masks with their spine border moved by ``delta_nm`` along the mesh (``boundary.shift_border``:
+    > 0 towards the head, < 0 into the shaft), as a new predictor scored by the same code."""
+    from .boundary import edge_graph, shift_border, signed_border_distance
+
+    out = {}
+    for p in paths:
+        s = load_sample(Path(p))
+        pred = np.asarray(preds[p], bool)
+        graph = edge_graph(np.asarray(s["vertices"], float), np.asarray(s["faces"], np.int64))
+        out[p] = shift_border(pred, signed_border_distance(graph, pred), float(delta_nm))
+    return out
+
+
 def _pooled(t: pd.DataFrame) -> Dict[str, float]:
     """Pooled metrics of the rows; columns that are empty for these rows (another reference) are dropped first."""
     if not len(t):

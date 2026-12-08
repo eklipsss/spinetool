@@ -164,6 +164,13 @@ class DirectionMultiScale:
     # than the real ones once the rejection no longer removed them; the strata had no class of their own for them.
     functional_radius_edges_nm: Tuple[float, ...] = (300.0,)
     functional_amplitude_knot_nm: Optional[float] = None
+    # 2026-12-08 (after chain BD): radius dependence of the SLOW part only, s_b = drive_std m_b (r / 300 nm)^delta. In BD one
+    # amplitude m_b scaled the slow drift (tortuosity) and the fast wiggle (rms bending) together, so no amplitude law could
+    # match the thin trunks: with their own strata the rms bending of r < 200 nm was right but the tortuosity of the long
+    # thin ones too high (+0.28 / +0.32 in log(tortuosity - 1) on train), the hinge lowered both (rms bending -14 %).
+    # delta > 0: thin trunks wander less at long range for the same local bending. delta = 0 is the previous model.
+    slow_radius_exponent: float = 0.0
+    functional_fit_slow_radius: bool = False
 
     # ------------------------------------------------------------------ pieces
     @property
@@ -299,6 +306,7 @@ class DirectionMultiScale:
         tilt_data = tilt_variogram(tilts, steps, lengths)
         tilt_fit = {h: (v if h >= self.tilt_min_lag_nm else None) for h, v in tilt_data.items()}
         self.length_fast_radius_exponent = 0.0  # the semivariogram stage has a shared scale; the functional fit may free it
+        self.slow_radius_exponent = 0.0         # likewise the radius exponent of the slow drift
         self.info = {"n_branches": len(use), "tilt_min_lag_nm": self.tilt_min_lag_nm, "simulation_corrections": int(self.simulation_corrections)}
         rng = np.random.default_rng(seed + 7)
         sim_set = [use[i] for i in rng.choice(len(use), size=min(self.n_simulated, len(use)), replace=False)]
@@ -336,6 +344,7 @@ class DirectionMultiScale:
                                                              fit_length_radius=self.functional_fit_length_radius,
                                                              radius_edges=tuple(self.functional_radius_edges_nm),
                                                              amplitude_knot_nm=self.functional_amplitude_knot_nm,
+                                                             fit_slow_radius=self.functional_fit_slow_radius,
                                                              log=lambda text: print(text, flush=True))
         elif self.fit_target != "variogram":
             raise ValueError(f"unknown fit_target {self.fit_target!r} (variogram | functionals)")
@@ -346,7 +355,7 @@ class DirectionMultiScale:
         """[n_nodes, 2] tilt: slow part (burn-in from the stationary regime) + the smooth Gaussian wiggle (its scale from the radius)."""
         a = math.exp(-step / self.restore_nm)
         phi = math.exp(-step / self.drive_length_nm)
-        s_b = self.drive_std * m
+        s_b = self.drive_std * m * slow_factor(self.slow_radius_exponent, radius_nm)
         sd = s_b * math.sqrt(max(1.0 - phi**2, 0.0))
         burn = min(int(math.ceil(5.0 * max(self.restore_nm, self.drive_length_nm) / step)), 5000)
         total = burn + n_nodes
@@ -382,6 +391,7 @@ class DirectionMultiScale:
                 "functional_fit_length_radius": self.functional_fit_length_radius,
                 "functional_radius_edges_nm": [float(v) for v in self.functional_radius_edges_nm],
                 "functional_amplitude_knot_nm": self.functional_amplitude_knot_nm,
+                "slow_radius_exponent": self.slow_radius_exponent, "functional_fit_slow_radius": self.functional_fit_slow_radius,
                 "amplitude":self.amplitude.to_dict() if self.amplitude else None, "groups": dict(self.groups), "info": self.info}
 
     @classmethod
@@ -394,10 +404,20 @@ class DirectionMultiScale:
                    length_fast_radius_exponent=float(d.get("length_fast_radius_exponent", 0.0)),
                    functional_fit_length_radius=bool(d.get("functional_fit_length_radius", False)),
                    functional_radius_edges_nm=tuple(float(v) for v in d.get("functional_radius_edges_nm", (300.0,))),
-                   functional_amplitude_knot_nm=(float(d["functional_amplitude_knot_nm"]) if d.get("functional_amplitude_knot_nm") else None))
+                   functional_amplitude_knot_nm=(float(d["functional_amplitude_knot_nm"]) if d.get("functional_amplitude_knot_nm") else None),
+                   slow_radius_exponent=float(d.get("slow_radius_exponent", 0.0)),
+                   functional_fit_slow_radius=bool(d.get("functional_fit_slow_radius", False)))
 
 
 LENGTH_FAST_BOUNDS_NM = (50.0, 20000.0)
+SLOW_RADIUS_BOUNDS_NM = (60.0, 3000.0)
+
+
+def slow_factor(exponent: float, radius_nm: Optional[float]) -> float:
+    """(r / R_REF)^delta of the slow drift (radius clipped to a sane range); 1 when the radius is unknown or delta = 0."""
+    if not exponent or radius_nm is None or not np.isfinite(radius_nm) or radius_nm <= 0:
+        return 1.0
+    return float((np.clip(float(radius_nm), *SLOW_RADIUS_BOUNDS_NM) / R_REF_NM) ** float(exponent))
 
 
 def length_fast_for(length_nm: float, exponent: float, radius_nm: Optional[float]) -> float:

@@ -124,3 +124,32 @@ def test_cross_fitted_delta_recovers_a_systematic_border_offset(tmp_path):
     p = paired_against_zero(cf["crossfit_rows"], rows, "wide", n_boot=200).set_index("metric")
     assert p.loc["iou_spine", "value"] > 0.9 > p.loc["iou_spine", "value_zero"] and p.loc["iou_spine", "lo"] > 0
     assert cross_fit(rows, "exact", "vertex_label", "iou_spine", k=2, seed=1)["delta_all"] == 0.0
+
+
+def test_shifted_predictor_in_the_evaluation_matches_shift_border(tmp_path):
+    """``evaluate.shifted_predictions`` = ``shift_border`` per sample; the delta is read from a number or chosen.json;
+    a 150 nm wide predictor shifted by the calibrated delta scores better than unshifted by the same evaluation code."""
+    import json
+
+    from src.neuron_model.segmentation.boundary import shift_border
+    from src.neuron_model.segmentation.evaluate import border_delta, bootstrap_summary, per_sample_rows, shifted_predictions
+    from src.neuron_model.segmentation.samples import save_sample
+
+    v, f = grid(61)
+    paths, neurons, wide = [], [], {}
+    for i, (cx, cy) in enumerate([(1000, 1000), (1500, 1200), (2000, 1800), (1200, 2000)]):
+        truth = disc(v, cx, cy, 500)
+        p = str(save_sample(tmp_path / f"s{i}.npz", v, f, truth.astype(int), {"i": i}))
+        paths.append(p)
+        neurons.append(f"n{i}")
+        wide[p] = disc(v, cx, cy, 650)
+    (tmp_path / "chosen.json").write_text(json.dumps({"chosen": {"S": {"delta_all": 150.0, "fold_deltas": {"0": 150.0}}}}), encoding="utf-8")
+    assert border_delta("150", "S") == 150.0
+    assert border_delta(str(tmp_path / "chosen.json"), "S") == 150.0
+    assert border_delta(str(tmp_path / "chosen.json") + "#S", "other") == 150.0
+    shifted = shifted_predictions(paths, wide, 150.0)
+    for p in paths:
+        assert (shifted[p] == shift_border(wide[p], signed_border_distance(edge_graph(v, f), wide[p]), 150.0)).all()
+    rows = per_sample_rows(paths, neurons, {"S": wide, "S_b": shifted}, ["vertex_label"])
+    s = bootstrap_summary(rows, n_boot=50).set_index(["predictor", "metric"])["value"]
+    assert s[("S_b", "iou_spine")] > 0.9 > s[("S", "iou_spine")]

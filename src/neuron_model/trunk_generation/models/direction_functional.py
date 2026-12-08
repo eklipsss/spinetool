@@ -195,17 +195,17 @@ class FunctionalSimulator:
                                       rng.standard_normal((n, 2)), float(rng.standard_normal())))
         self.strata = np.array([stratum_of((r["n_nodes"] - 1) * r["step"], r["radius_nm"], radius_edges) for r in requests])
 
-    def tangents(self, c: _Chain, theta: Sequence[float], amp: Amplitude, length_exponent: float = 0.0) -> np.ndarray:
+    def tangents(self, c: _Chain, theta: Sequence[float], amp: Amplitude, length_exponent: float = 0.0, slow_exponent: float = 0.0) -> np.ndarray:
         from scipy.signal import lfilter
 
-        from .direction_ms import length_fast_for
+        from .direction_ms import length_fast_for, slow_factor
 
         sd_w, l_w, s, l_g, restore, sd_n = (float(v) for v in theta)
         l_w = length_fast_for(l_w, length_exponent, R_REF_NM * math.exp(c.x))
         m = math.exp(amp.mean_log(c.group, R_REF_NM * math.exp(c.x)) + amp.tau * c.z)
         a = math.exp(-c.step / restore)
         phi = math.exp(-c.step / l_g)
-        s_b = s * m
+        s_b = s * m * slow_factor(slow_exponent, R_REF_NM * math.exp(c.x))
         sd = s_b * math.sqrt(max(1.0 - phi**2, 0.0))
         # g_{j+1} = phi g_j + eps_j, g_0 ~ N(0, s_b^2);  tilt_{j+1} = a tilt_j + step g_j, tilt_0 = 0
         e = c.eps * sd
@@ -219,9 +219,14 @@ class FunctionalSimulator:
         t = np.column_stack([tilt, np.ones(c.n)])
         return t / np.linalg.norm(t, axis=1, keepdims=True)
 
-    def simulate(self, theta: Sequence[float], amp: Amplitude, length_exponent: float = 0.0) -> np.ndarray:
+    def simulate(self, theta: Sequence[float], amp: Amplitude, length_exponent: float = 0.0, slow_exponent: float = 0.0) -> np.ndarray:
         """[n_branches, 3] functionals."""
-        return np.array([functionals_from_tangents(self.tangents(c, theta, amp, length_exponent), c.step) for c in self.chains])
+        return np.array([functionals_from_tangents(self.tangents(c, theta, amp, length_exponent, slow_exponent), c.step) for c in self.chains])
+
+    def simulate_model(self, model) -> np.ndarray:
+        """Functionals of a ``DirectionMultiScale`` (all its radius laws)."""
+        return self.simulate(model.theta, model.amplitude, float(getattr(model, "length_fast_radius_exponent", 0.0) or 0.0),
+                             float(getattr(model, "slow_radius_exponent", 0.0) or 0.0))
 
 
 def quantile_targets(values: np.ndarray, strata: np.ndarray, neurons: np.ndarray, *, n_boot: int = 200, min_branches: int = 30,
@@ -279,7 +284,7 @@ SIMPLEX_STEP = 0.3   # initial Nelder-Mead simplex: +0.3 on every coordinate (lo
 
 def fit_to_functionals(model, branches: Sequence[Any], *, n_branches: int = 800, maxfev: int = 400, seed: int = 0,
                        fit_length_radius: bool = False, radius_edges: Sequence[float] = RADIUS_EDGES,
-                       amplitude_knot_nm: Optional[float] = None, log=None) -> Dict[str, Any]:
+                       amplitude_knot_nm: Optional[float] = None, fit_slow_radius: bool = False, log=None) -> Dict[str, Any]:
     """Refit ``model`` (a fitted ``DirectionMultiScale``) in place to the per-branch functional distributions of ``branches``
     (T0Branch-like: kappa1, kappa2, log_radius, step, group, neuron). Returns the fit info (loss before / after, tables).
 
@@ -290,7 +295,10 @@ def fit_to_functionals(model, branches: Sequence[Any], *, n_branches: int = 800,
 
     ``radius_edges``: radius classes of the strata (default < 300 / >= 300 nm; chain BD: 200, 300 so that the thinnest
     trunks are a target of their own). ``amplitude_knot_nm``: one more parameter, the hinge slope ``beta_thin`` of the
-    bending amplitude below this radius (``Amplitude``), started at the model's value (0 when it had no hinge)."""
+    bending amplitude below this radius (``Amplitude``), started at the model's value (0 when it had no hinge).
+    ``fit_slow_radius``: one more parameter, the radius exponent delta of the slow drift alone
+    (``DirectionMultiScale.slow_radius_exponent``: s_b = drive_std m_b (r / 300 nm)^delta), started at the model's value. Without it
+    one amplitude scales the slow drift (tortuosity) and the fast wiggle (rms bending) together (chain BD)."""
     from scipy.optimize import minimize
 
     log = log or (lambda *_: None)
@@ -309,10 +317,11 @@ def fit_to_functionals(model, branches: Sequence[Any], *, n_branches: int = 800,
     amp0 = model.amplitude or Amplitude(0.0)
     groups = dict(amp0.groups)
     gamma0 = float(getattr(model, "length_fast_radius_exponent", 0.0) or 0.0)
+    delta0 = float(getattr(model, "slow_radius_exponent", 0.0) or 0.0)
     x0 = np.r_[np.log(np.maximum(model.theta, 1e-12)), amp0.alpha, amp0.beta, math.log(max(amp0.tau, 1e-3))]
     lo = np.r_[np.log([1e-4, 100.0, 1e-9, 300.0, 1000.0, 1e-5]), -6.0, -4.0, math.log(1e-3)]
     hi = np.r_[np.log([2.0, 5000.0, 1e-2, 5e4, MAX_RESTORE_NM, 1.0]), 6.0, 4.0, math.log(3.0)]
-    i_gamma = i_thin = None
+    i_gamma = i_thin = i_delta = None
     if fit_length_radius:
         i_gamma = len(x0)
         x0, lo, hi = np.r_[x0, gamma0], np.r_[lo, -2.0], np.r_[hi, 3.0]
@@ -323,20 +332,24 @@ def fit_to_functionals(model, branches: Sequence[Any], *, n_branches: int = 800,
         x0, lo, hi = np.r_[x0, thin0], np.r_[lo, -4.0], np.r_[hi, 4.0]
     elif amp0.knot_nm:  # keep an existing hinge fixed
         knot = float(amp0.knot_nm)
+    if fit_slow_radius:
+        i_delta = len(x0)
+        x0, lo, hi = np.r_[x0, delta0], np.r_[lo, -3.0], np.r_[hi, 3.0]
     x0 = np.clip(x0, lo + 1e-9, hi - 1e-9)
 
     def unpack(x):
         x = np.clip(x, lo, hi)
         gamma = float(x[i_gamma]) if i_gamma is not None else gamma0
         thin = float(x[i_thin]) if i_thin is not None else float(amp0.beta_thin)
-        return np.exp(x[:6]), Amplitude(float(x[6]), float(x[7]), float(math.exp(x[8])), groups, knot, thin if knot else 0.0), gamma
+        delta = float(x[i_delta]) if i_delta is not None else delta0
+        return np.exp(x[:6]), Amplitude(float(x[6]), float(x[7]), float(math.exp(x[8])), groups, knot, thin if knot else 0.0), gamma, delta
 
     calls = {"n": 0}
 
     def loss(x):
-        theta, amp, gamma = unpack(x)
+        theta, amp, gamma, delta = unpack(x)
         calls["n"] += 1
-        value = quantile_loss(sim.simulate(theta, amp, gamma), sim.strata, targets)
+        value = quantile_loss(sim.simulate(theta, amp, gamma, delta), sim.strata, targets)
         if calls["n"] % 25 == 0:
             log(f"[t0-direction] functional fit: evaluation {calls['n']}, loss {value:.1f}")
         return value
@@ -345,23 +358,27 @@ def fit_to_functionals(model, branches: Sequence[Any], *, n_branches: int = 800,
     sim_start = sim.simulate(*unpack(x0))
     log(f"[t0-direction] functional fit: {len(use)} branches ({len(targets)} strata), {len(requests)} simulated, "
         f"{len(x0)} parameters{' (with the radius exponent of the wiggle scale)' if fit_length_radius else ''}"
-        f"{f' (with the amplitude hinge below {knot:.0f} nm)' if i_thin is not None else ''}, radius classes {radius_class_names(radius_edges)}; start loss {start:.1f}")
+        f"{f' (with the amplitude hinge below {knot:.0f} nm)' if i_thin is not None else ''}"
+        f"{' (with the radius exponent of the slow drift)' if i_delta is not None else ''}, radius classes {radius_class_names(radius_edges)}; start loss {start:.1f}")
     simplex = np.vstack([x0] + [x0 + SIMPLEX_STEP * np.eye(len(x0))[k] for k in range(len(x0))])
     res = minimize(loss, x0, method="Nelder-Mead", options={"maxfev": int(maxfev), "xatol": 1e-3, "fatol": 1e-2, "adaptive": True,
                                                               "initial_simplex": simplex})
-    theta, amp, gamma = unpack(res.x)
+    theta, amp, gamma, delta = unpack(res.x)
     model.sd_fast, model.length_fast_nm, model.drive_std, model.drive_length_nm, model.restore_nm, model.noise_sd = (float(v) for v in theta)
     model.amplitude = amp
     model.length_fast_radius_exponent = float(gamma)
-    sim_end = sim.simulate(theta, amp, gamma)
+    model.slow_radius_exponent = float(delta)
+    sim_end = sim.simulate(theta, amp, gamma, delta)
     info = {"target": "functional_quantiles", "n_branches": len(use), "n_simulated": len(requests), "radius_edges_nm": list(radius_edges),
             "amplitude_knot_nm": knot, "amplitude_beta_thin": float(amp.beta_thin),
             "strata": {stratum_name(s, radius_edges): {"n": t["n"], "n_neurons": t["n_neurons"]} for s, t in targets.items()},
             "loss_start": float(start), "loss_end": float(res.fun), "n_evaluations": int(calls["n"]), "converged": bool(res.success),
             "fit_length_radius": bool(fit_length_radius), "length_fast_radius_exponent": float(gamma),
+            "fit_slow_radius": bool(fit_slow_radius), "slow_radius_exponent": float(delta),
             "table_start": comparison_table(real, strata, sim_start, sim.strata, radius_edges),
             "table_end": comparison_table(real, strata, sim_end, sim.strata, radius_edges)}
     log(f"[t0-direction] functional fit: loss {start:.1f} -> {res.fun:.1f} after {calls['n']} evaluations"
         + (f"; wiggle scale {theta[1] / 1000:.3g} um x (r / 300 nm)^{gamma:.2f}" if fit_length_radius else "")
-        + (f"; amplitude r^{amp.beta:.2f}, extra slope {amp.beta_thin:+.2f} below {knot:.0f} nm" if i_thin is not None else ""))
+        + (f"; amplitude r^{amp.beta:.2f}, extra slope {amp.beta_thin:+.2f} below {knot:.0f} nm" if i_thin is not None else "")
+        + (f"; slow drift x (r / 300 nm)^{delta:.2f}" if i_delta is not None else ""))
     return info

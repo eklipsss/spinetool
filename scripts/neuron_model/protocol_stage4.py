@@ -22,7 +22,7 @@ Decisions of the protocol (2026-12-08): practical thresholds of the protocol con
 from the neuron cross-validation, cv_tp_neurons.py); main S generator = mogen_drs, mogen shown next to it.
 
 Output (``runs/analysis/neuron-model/<time>_protocol-stage4``): ``metric_shifts.csv``, ``factor_reproduction.csv``, ``seeds.csv``,
-``stage4.md``, ``run_info.json``.
+``stage4.md``, ``run_info.json`` and the page ``<date>_protocol-stage4.html`` (report_protocol_stage4.py rebuilds it).
 """
 
 from __future__ import annotations
@@ -222,6 +222,12 @@ def main() -> None:
     (out / "stage4.md").write_text(s4.markdown_report(shift_t, factor_t, title="Этап 4 протокола v2: двойники против реальных (val)"), encoding="utf-8")
     pr.write_json(out / "run_info.json", {"freeze": str(args.freeze), "protocol": str(protocol_path), "changed_inputs": changed, "args": vars(args),
                                           "sets": info, "created": time.strftime("%Y-%m-%d %H:%M"), "host": os.environ.get("COMPUTERNAME", "")})
+    try:
+        from src.neuron_model.reports.stage4_report import write_report
+
+        print(f"[stage4] page -> {write_report(out)}", flush=True)
+    except Exception as exc:  # noqa: BLE001 - the tables are written; the page can be rebuilt by report_protocol_stage4.py
+        print(f"[stage4] page not built ({type(exc).__name__}: {exc}); rebuild: report_protocol_stage4.py --dir {out}", flush=True)
     for name, t in (("metric shifts", shift_t), ("factor reproduction", factor_t)):
         if len(t):
             print(f"[stage4] {name}:")

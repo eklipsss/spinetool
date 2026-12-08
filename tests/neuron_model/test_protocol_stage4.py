@@ -78,3 +78,46 @@ def test_seed_stability_table():
     b = s4.metric_shifts(twins(seed=1), ["Volume"], CFG, generator="g", level="spine", n_boot=100, ks_splits=0)
     st = s4.seed_stability({"seed1": a, "seed2": b})
     assert {"shift_seed1", "shift_seed2", "seed_range"} <= set(st.columns)
+
+
+def stage4_folder(tmp_path):
+    """A protocol_stage4.py-like output folder: a generator with a 20 % shift, the floor with 15 %, the generator vs the floor,
+    H01 descriptive rows, factor rows with a stage-1 join and a seed table."""
+    import json
+
+    def frame(shift, seed):
+        f = pd.concat([twins(gen_shift=shift, seed=seed), twins(dataset="h01", n_exc=6, n_inh=3, gen_shift=shift, seed=seed + 1)], ignore_index=True)
+        f["Length"] = f["Volume"] ** (1 / 3) * np.exp(np.random.default_rng(seed).normal(0, 0.05, len(f)))
+        return f
+
+    kw = dict(level="spine", n_boot=100, ks_splits=0, min_units=3)
+    shifts = [s4.metric_shifts(frame(0.2, 0), ["Volume", "Length"], CFG, generator="mogen_drs", **kw),
+              s4.metric_shifts(frame(0.15, 2), ["Volume", "Length"], CFG, generator="floor_d8_pw8", **kw).assign(reference="real"),
+              s4.metric_shifts(frame(0.04, 4), ["Volume", "Length"], CFG, generator="mogen_drs_vs_floor", **kw).assign(reference="floor")]
+    factors = s4.factor_reproduction(frame(0.2, 0), ["Volume", "Length"], CFG, generator="mogen_drs", factors=("cell_type_binary",), **{k: v for k, v in kw.items() if k != "ks_splits"})
+    factors = s4.join_stage1(factors, pd.DataFrame([{"dataset": "minnie65", "factor": "cell_type_binary", "metric": "Volume", "a": "inhibitory",
+                                                     "b": "excitatory", "verdict": "effect", "relevant": True, "effect": -0.28}]))
+    seeds = s4.seed_stability({"seed1": shifts[0], "seed2": s4.metric_shifts(frame(0.2, 7), ["Volume", "Length"], CFG, generator="mogen_drs", **kw)})
+    pd.concat(shifts, ignore_index=True).to_csv(tmp_path / "metric_shifts.csv", index=False)
+    factors.to_csv(tmp_path / "factor_reproduction.csv", index=False)
+    seeds.to_csv(tmp_path / "seeds.csv", index=False)
+    (tmp_path / "run_info.json").write_text(json.dumps({"created": "2026-12-09 10:00", "freeze": "data_freeze_v3.json"}), encoding="utf-8")
+    return tmp_path
+
+
+def test_stage4_page_is_built_from_the_output_folder(tmp_path):
+    from src.neuron_model.reports.stage4_report import build_payload, load_stage4, summary_tiles, write_report
+
+    folder = stage4_folder(tmp_path)
+    payload = build_payload(load_stage4(folder))
+    vol = [r for r in payload["shifts"] if r["generator"] == "mogen_drs" and r["dataset"] == "minnie65" and r["stratum_column"] == "all"
+           and r["metric"] == "Volume"][0]
+    assert vol["verdict"] == "differs" and abs(vol["shift_thr"] - vol["shift"] / 0.05) < 1e-9 and vol["shift_thr"] > 2
+    assert {r["reference"] for r in payload["shifts"]} == {"real", "floor"}
+    tiles = {t["label"]: t for t in summary_tiles(payload)}
+    assert "mogen_drs: отличается" in tiles and "пол цепочки: отличается" in tiles
+    assert all(r["verdict"] in ("descriptive", "not_tested") for r in payload["shifts"] if r["dataset"] == "h01")
+    page = write_report(folder)
+    assert page.name == "2026-12-09_protocol-stage4.html"
+    text = page.read_text(encoding="utf-8")
+    assert "Пол цепочки реконструкции шипиков" in text and "NaN" not in text.split('id="payload"')[1].split("</script>")[0]
