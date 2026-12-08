@@ -156,7 +156,14 @@ def run_t0(args, table, pack, folds, out, log):
         if len(va) > int(d["max_val_branches"]):
             va = va.sample(int(d["max_val_branches"]), random_state=int(cfg["seed"])).reset_index(drop=True)
         soma_mid = (tr["soma_distance_start_nm"].astype(float) + 0.5 * tr["length_nm"].astype(float)).tolist() if bool(m.get("use_soma_distance", False)) else None
-        encoder = DesignEncoder.fit(tr["length_nm"].astype(float).tolist(), soma_mid)
+        sub = {}
+        if bool(m.get("subtypes", False)):  # detailed types of the T0 config (2026-12-08): columns from the TRAINING neurons of the fold
+            sub = {"cell_types": tr["cell_type"].tolist() if "cell_type" in tr.columns else [None] * len(tr), "neurons": tr["neuron_id"].astype(str).tolist(),
+                   "subtype_min_neurons": int(m.get("subtype_min_neurons", 3))}
+        encoder = DesignEncoder.fit(tr["length_nm"].astype(float).tolist(), soma_mid, **sub)
+        if sub and m.get("subtype_fixed_tau") is None and f == 0:
+            log("[cv-t0] WARNING: detailed types without model.subtype_fixed_tau: tau is chosen on the held-out fold itself (optimistic); "
+                "pass the tau of the main T0 run")
         train, val = t0_training_branches(tr, pack, encoder), t0_training_branches(va, pack, encoder)
         recs = va.to_dict("records")
         log(f"[cv-t0] fold {f}: train {len(train)} branches, held out {len(val)} ({va['neuron_id'].nunique()} neurons, of them original val "
@@ -166,6 +173,8 @@ def run_t0(args, table, pack, folds, out, log):
                      direction=str(m.get("direction", "multiscale")), radius_residual=str(m.get("radius_residual", "multiscale")), train_conditions=None,
                      direction_options=dict(m.get("direction_options") or {}),
                      limits_options=dict(m.get("limits") or {}), keep_thickness_attempts=int(m.get("keep_thickness_attempts", 0)),
+                     subtype_prior_sds=[float(x) for x in (m.get("subtype_prior_sd") or [])], subtype_gate_prior_sd=float(m.get("subtype_gate_prior_sd", 1.0)),
+                     subtype_fixed_tau=None if m.get("subtype_fixed_tau") is None else float(m["subtype_fixed_tau"]),
                      log=lambda *a, **k: None)
         rep = res["report"]
         var = rep["variants"][args.t0_mean]
@@ -213,6 +222,10 @@ def main() -> None:
     parser.add_argument("--t0-config", type=Path, default=REPO_ROOT / "configs/neuron-model/trunk/t0.yaml")
     parser.add_argument("--t0-mean", default="parabola_mix")
     parser.add_argument("--t0-overrides", nargs="*", default=[])
+    parser.add_argument("--cv-datasets", nargs="*", default=None,
+                        help="only neurons of these dataset kinds are split into folds and held out; the neurons of the other datasets are "
+                             "ALWAYS in training (protocol v2, decision 4: H01 T / P judged by a cross-validation over its train + val "
+                             "neurons, Minnie65 never held out). Default: every dataset")
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args()
 
@@ -254,7 +267,17 @@ def main() -> None:
         stratum = "stratum"
     else:
         stratum = "cell_type_binary"
-    folds_by_rep = {r: neuron_folds(neurons, args.k, seed=args.seed + r, stratum=stratum) for r in range(args.repeats)}
+    if args.cv_datasets:
+        held = neurons[neurons["dataset"].astype(str).isin(set(args.cv_datasets))]
+        if not len(held):
+            raise SystemExit(f"--cv-datasets {args.cv_datasets}: no neurons of these datasets in {args.cv_splits}")
+        always = neurons.loc[~neurons["neuron_id"].isin(set(held["neuron_id"])), "neuron_id"]
+        # fold -1 = never held out (x != f for every fold): always in training
+        folds_by_rep = {r: pd.concat([neuron_folds(held, args.k, seed=args.seed + r, stratum=stratum), pd.Series(-1, index=always.astype(str).to_numpy())])
+                        for r in range(args.repeats)}
+        log(f"[cv] held out only {args.cv_datasets}: {len(held)} neurons in folds, {len(always)} neurons always in training")
+    else:
+        folds_by_rep = {r: neuron_folds(neurons, args.k, seed=args.seed + r, stratum=stratum) for r in range(args.repeats)}
     pd.concat([f.rename(f"fold_repeat_{r}") for r, f in folds_by_rep.items()], axis=1).rename_axis("neuron_id").reset_index().to_csv(out / "folds.csv", index=False)
     counts = neurons.assign(fold=neurons["neuron_id"].map(folds_by_rep[0])).groupby(["fold", stratum], dropna=False).size().unstack(fill_value=0)
     log(f"[cv] {len(neurons)} neurons ({', '.join(args.cv_splits)} of {args.splits.name}), {args.k} folds x {args.repeats} repetitions; neurons per fold (repetition 0):\n{counts}")

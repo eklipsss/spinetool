@@ -85,9 +85,32 @@ def test_twin_noise_does_not_depend_on_batching():
 
     kw = dict(n_points=16, coord_scale=1.0, n_steps=2, schedule="mogen_cosine", seed=5, device="cpu")
     idx = tw.noise_index(np.array([3, 3, 7]), np.array([0, 1, 0]), 4)
-    assert list(idx) == [12, 13, 28]
+    assert list(idx) == [3, 100_003, 7]
+    assert list(tw.noise_index(np.array([3, 7]), np.array([0, 0]), 1)) == [3, 7]           # candidate 0 does not depend on K
+    assert list(tw.noise_index(np.array([3]), np.array([1]), 8)) == [100_003]               # nor does any other candidate
+    with pytest.raises(ValueError):
+        tw.noise_index(np.array([0]), np.array([0]), 11)
+    with pytest.raises(ValueError):
+        tw.noise_index(np.array([tw.CANDIDATE_STRIDE]), np.array([0]), 1)
     cond = np.eye(3, 4, dtype=np.float32)
     a = generate_point_clouds(Zero(), n_samples=3, batch_size=2, cond=cond, sample_indices=idx, **kw)
     b = generate_point_clouds(Zero(), n_samples=1, batch_size=1, cond=cond[2:], sample_indices=idx[2:], **kw)
-    plain = generate_point_clouds(Zero(), n_samples=29, batch_size=8, **kw)
-    assert np.allclose(a[2], b[0]) and np.allclose(a[0], plain[12]) and np.allclose(a[2], plain[28])
+    plain = generate_point_clouds(Zero(), n_samples=8, batch_size=8, **kw)
+    assert np.allclose(a[2], b[0]) and np.allclose(a[0], plain[3]) and np.allclose(a[2], plain[7])
+
+
+def test_match_manifest_links_twin_list_and_manifest_formats():
+    from src.neuron_model.spine_generation.twins import match_manifest
+
+    twins = pd.DataFrame({"twin_id": [0, 1, 2], "dataset": ["minnie65", "h01", "minnie65"],
+                          "raw_neuron_id": ["864691134886335738", "neuron_546925828", "864691134886335738"],
+                          "limb_id": [3, 0, 3], "branch_id": [12.0, 1.0, 99.0], "spine_id": ["spine_007", "spine_003", "spine_001"]})
+    manifest = pd.DataFrame({"dataset": ["minnie65", "H01_Seg", "minnie65"],
+                             "neuron_id": ["864691134886335738", "neuron_546925828", "864691134886335738"],
+                             "limb_id": ["limb_003", "limb_000", "limb_003"], "branch_id": ["branch_012", "branch_001", "branch_012"],
+                             "spine_id": ["spine_007", "spine_003", "spine_008"], "spine_key": ["a", "b", "c"],
+                             "pointcloud_8192_path": ["pa", "pb", "pc"], "local_sealed_mesh_path": ["ma", "mb", "mc"]})
+    out = match_manifest(twins, manifest)
+    assert list(out["twin_id"]) == [0, 1, 2]
+    assert list(out["pointcloud_8192_path"].iloc[:2]) == ["pa", "pb"]
+    assert pd.isna(out["pointcloud_8192_path"].iloc[2])      # listed spine absent from the manifest: kept, not dropped

@@ -95,14 +95,51 @@ def _bspline_basis(u: np.ndarray, n_basis: int, degree: int = 3) -> np.ndarray:
     return BSpline.design_matrix(np.clip(u, 0.0, 1.0), knots, degree).toarray()
 
 
+SUBTYPE_OFF_PENALTY = 1e12   # tau = 0: the subtype columns are held at 0 (the model without detailed types)
+
+
+def _subtype_penalty(n_sub: int, tau: Optional[float], noise_var: float) -> float:
+    """Ridge weight of a detailed-type column in a least-squares M-step: the Gaussian prior N(0, tau^2) on the coefficient
+    with residual variance ``noise_var`` (minimising sum (y - x b)^2 / (2 s^2) + b^2 / (2 tau^2) = sum (y - x b)^2 + (s^2 /
+    tau^2) b^2 up to the factor 2 s^2), as P0 puts the prior on the scale of the full likelihood."""
+    if not n_sub:
+        return 0.0
+    if tau is None:
+        raise ValueError("the design has detailed-type columns: give subtype_prior_sd (0 = no detailed types)")
+    return SUBTYPE_OFF_PENALTY if float(tau) <= 0 else float(noise_var) / float(tau) ** 2
+
+
+def _penalised_solve(xtwx: np.ndarray, xtwy: np.ndarray, ridge: float, n_sub: int = 0, tau: Optional[float] = None,
+                     noise_var: Optional[Sequence[float]] = None) -> np.ndarray:
+    """Weighted ridge coefficients [d, m]: intercept free, ``ridge`` on the other columns, the prior of the detailed types on
+    the last ``n_sub`` columns, per output (the two outputs of the pair have different residual variances)."""
+    d, m = xtwx.shape[0], xtwy.shape[1]
+    base = np.full(d, float(ridge))
+    base[0] = 0.0
+    if not n_sub:
+        return np.linalg.solve(xtwx + np.diag(base), xtwy)
+    out = np.zeros((d, m))
+    for o in range(m):
+        pen = base.copy()
+        pen[d - n_sub:] = _subtype_penalty(n_sub, tau, float(noise_var[o]))
+        out[:, o] = np.linalg.solve(xtwx + np.diag(pen), xtwy[:, o])
+    return out
+
+
 class ParabolicMean:
-    """T0-a: r(s) = r_L + (r_0 - r_L) w^2, w = (L - s) / L; (log r_L, log r_0/r_L) ~ N(B^T x, S)."""
+    """T0-a: r(s) = r_L + (r_0 - r_L) w^2, w = (L - s) / L; (log r_L, log r_0/r_L) ~ N(B^T x, S).
+
+    Detailed cell type (2026-12-08): with ``n_subtype`` > 0 the last columns of the design are detailed types
+    (``DesignEncoder.subtypes``) with the prior N(0, ``subtype_prior_sd``^2) on their coefficients (deviation from the binary
+    type, on the scale of log r_L and log r_0 / r_L); tau 0 holds them at 0."""
 
     kind = "parabola"
 
-    def __init__(self) -> None:
+    def __init__(self, subtype_prior_sd: Optional[float] = None) -> None:
         self.coef: Optional[np.ndarray] = None  # [d,2]
         self.cov: Optional[np.ndarray] = None  # [2,2]
+        self.n_subtype = 0
+        self.subtype_prior_sd = None if subtype_prior_sd is None else float(subtype_prior_sd)
 
     @staticmethod
     def _fit_branch(b: T0Branch) -> np.ndarray:
@@ -117,12 +154,20 @@ class ParabolicMean:
     def fit(self, branches: Sequence[T0Branch], ridge: float = 1.0) -> "ParabolicMean":
         theta = np.vstack([self._fit_branch(b) for b in branches])
         x = np.vstack([b.design for b in branches])
-        penalty = ridge * np.eye(x.shape[1])
-        penalty[0, 0] = 0.0
-        self.coef = np.linalg.solve(x.T @ x + penalty, x.T @ theta)
-        resid = theta - x @ self.coef
+        noise = theta.var(axis=0)
+        for _ in range(3 if self.n_subtype else 1):  # the prior weight depends on the residual variance: a few alternations
+            self.coef = _penalised_solve(x.T @ x, x.T @ theta, ridge, self.n_subtype, self.subtype_prior_sd, noise)
+            resid = theta - x @ self.coef
+            noise = resid.var(axis=0)
         self.cov = np.atleast_2d(np.cov(resid.T)) + 1e-9 * np.eye(2)
         return self
+
+    def heldout_loglik(self, branches: Sequence[T0Branch]) -> float:
+        """Mean log density of the pair theta of each branch (a branch of a NEW neuron): the criterion of the prior sd of
+        the detailed types on the validation branches."""
+        theta = np.vstack([self._fit_branch(b) for b in branches])
+        x = np.vstack([b.design for b in branches])
+        return float(_gauss_logpdf(theta, x @ self.coef, self.cov).mean())
 
     @staticmethod
     def _profile(theta: np.ndarray, n_nodes: int) -> np.ndarray:
@@ -139,12 +184,14 @@ class ParabolicMean:
         return self._profile(theta, n_nodes)
 
     def to_dict(self) -> Dict[str, Any]:
-        return {"kind": self.kind, "coef": self.coef.tolist(), "cov": self.cov.tolist()}
+        return {"kind": self.kind, "coef": self.coef.tolist(), "cov": self.cov.tolist(), "n_subtype": self.n_subtype,
+                "subtype_prior_sd": self.subtype_prior_sd}
 
     @classmethod
     def from_dict(cls, d: Dict[str, Any]) -> "ParabolicMean":
-        obj = cls()
+        obj = cls(d.get("subtype_prior_sd"))
         obj.coef, obj.cov = np.asarray(d["coef"]), np.asarray(d["cov"])
+        obj.n_subtype = int(d.get("n_subtype", 0))
         return obj
 
 
@@ -182,8 +229,11 @@ class ParabolicMixtureMean(ParabolicMean):
     def __init__(self, n_components: Any = "auto", max_components: int = 3, ridge: float = 1.0, gate_ridge: float = 1.0,
                  cov_floor: float = 1e-4, max_iter: int = 300, tol: float = 1e-7, seed: int = 0,
                  neuron_effect: bool = False, neuron_level: bool = True, neuron_gate: bool = True, gate_grid: int = 21,
-                 neuron_iter: int = 100, neuron_tol: float = 1e-3) -> None:
-        super().__init__()
+                 neuron_iter: int = 100, neuron_tol: float = 1e-3, subtype_prior_sd: Optional[float] = None,
+                 subtype_gate_prior_sd: float = 1.0) -> None:
+        super().__init__(subtype_prior_sd)
+        # prior sd of the detailed-type rows of the GATE (log odds of the components, 2026-12-08); tau 0 also holds them at 0
+        self.subtype_gate_prior_sd = float(subtype_gate_prior_sd)
         self.n_components = n_components
         self.max_components = int(max_components)
         self.ridge, self.gate_ridge, self.cov_floor = float(ridge), float(gate_ridge), float(cov_floor)
@@ -214,8 +264,26 @@ class ParabolicMixtureMean(ParabolicMean):
         k = resp.shape[1]
         if k == 1:
             return np.zeros((d, 1))
+        tau = self.subtype_prior_sd
+        if self.n_subtype and (tau is None or tau <= 0 or self.subtype_gate_prior_sd <= 0):
+            # detailed types off (or off in the gate): fit without their columns, their rows stay 0
+            sub = slice(d - self.n_subtype, d)
+            keep = slice(0, d - self.n_subtype)
+            off = self.n_subtype
+            self.n_subtype = 0
+            try:
+                g = self._fit_gate(x[:, keep], resp, start[keep], offset=offset, weight=weight)
+            finally:
+                self.n_subtype = off
+            out = np.zeros((d, k))
+            out[keep] = g
+            out[sub] = 0.0
+            return out
         pen = np.ones(d)
         pen[0] = 0.0
+        if self.n_subtype:
+            # gate_ridge * pen = 1 / tau_gate^2: Gaussian prior N(0, tau_gate^2) on the log odds of the detailed types
+            pen[d - self.n_subtype:] = 1.0 / self.subtype_gate_prior_sd ** 2 / max(self.gate_ridge, 1e-12)
         wr = resp if weight is None else resp * weight[:, None]
 
         def fun(flat):
@@ -252,7 +320,6 @@ class ParabolicMixtureMean(ParabolicMean):
     def _em(self, theta: np.ndarray, x: np.ndarray, k: int, init: Optional[Dict[str, np.ndarray]] = None) -> Dict[str, Any]:
         """EM for K components; ``init`` (coefs, covs, gate): warm start from these parameters (their E-step) instead of k-means."""
         n, d = x.shape
-        pen = self._penalty(d)
         if init is not None:
             resp = self._responsibilities(theta, x, init["coefs"], init["covs"], init["gate"])
         elif k == 1:
@@ -260,18 +327,21 @@ class ParabolicMixtureMean(ParabolicMean):
         else:
             from sklearn.cluster import KMeans
 
-            base = np.linalg.solve(x.T @ x + pen, x.T @ theta)
+            base = _penalised_solve(x.T @ x, x.T @ theta, self.ridge, self.n_subtype, self.subtype_prior_sd, theta.var(axis=0))
             labels = KMeans(n_clusters=k, n_init=10, random_state=self.seed).fit_predict(theta - x @ base)
             resp = np.eye(k)[labels] * 0.9 + 0.1 / k
         gate = np.zeros((d, k)) if init is None else np.array(init["gate"], dtype=float)
         loglik_old = -np.inf
         coefs, covs = np.zeros((k, d, 2)), np.zeros((k, 2, 2))
+        noise = np.tile(theta.var(axis=0), (k, 1))   # residual variance per component and output (prior weight of the subtypes)
         for it in range(self.max_iter):
             for j in range(k):
                 w = resp[:, j]
-                coefs[j] = np.linalg.solve(x.T @ (x * w[:, None]) + pen, x.T @ (theta * w[:, None]))
+                coefs[j] = _penalised_solve(x.T @ (x * w[:, None]), x.T @ (theta * w[:, None]), self.ridge, self.n_subtype,
+                                            self.subtype_prior_sd, noise[j])
                 res = theta - x @ coefs[j]
                 covs[j] = (res * w[:, None]).T @ res / max(w.sum(), 1e-9) + self.cov_floor * np.eye(2)
+                noise[j] = np.diag(covs[j])
             gate = self._fit_gate(x, resp, gate)
             log_pi = np.log(np.clip(_softmax(x @ gate), 1e-300, None))
             comp = np.column_stack([log_pi[:, j] + _gauss_logpdf(theta, x @ coefs[j], covs[j]) for j in range(k)])
@@ -371,7 +441,6 @@ class ParabolicMixtureMean(ParabolicMean):
         names, g = np.unique(np.asarray(neurons, dtype=object).astype(str), return_inverse=True)
         n_g, (n, d), k = len(names), x.shape, best["k"]
         cov_before = self.covs.copy()
-        pen = self._penalty(d)
         c = np.array([float(np.mean((x @ cf)[:, 0])) for cf in self.coefs])
         gate_on = self.neuron_gate and k > 1 and c.std() > 0
         self.gate_direction = (c.max() - c) / (c.max() - c.min()) if gate_on else None
@@ -387,7 +456,8 @@ class ParabolicMixtureMean(ParabolicMean):
             self.neuron_cov = 0.5 * np.cov(m.T) + 1e-4 * np.eye(2)  # start: half the spread of the neuron means of the residuals
         # neuron-level columns of the design (constant within every neuron; the intercept first) for the PX-EM centring
         first = np.unique(g, return_index=True)[1]
-        zcols = [c for c in range(d) if np.allclose(x[:, c], x[first, c][g])]
+        # the detailed-type columns are left out: they have a prior, moving the projection into them unpenalised would undo it
+        zcols = [c for c in range(d - self.n_subtype) if np.allclose(x[:, c], x[first, c][g])]
         zmat = x[first][:, zcols]
         z, _ = self._grid()
         it, history = 0, []
@@ -433,7 +503,8 @@ class ParabolicMixtureMean(ParabolicMean):
             shifted = theta - a[g]
             for j in range(k):
                 wj = resp[:, j]
-                self.coefs[j] = np.linalg.solve(x.T @ (x * wj[:, None]) + pen, x.T @ (shifted * wj[:, None]))
+                self.coefs[j] = _penalised_solve(x.T @ (x * wj[:, None]), x.T @ (shifted * wj[:, None]), self.ridge, self.n_subtype,
+                                                 self.subtype_prior_sd, np.diag(self.covs[j]))
                 res = shifted - x @ self.coefs[j]
                 self.covs[j] = (res * wj[:, None]).T @ res / max(wj.sum(), 1e-9) + self.cov_floor * np.eye(2)
             if w is None:
@@ -505,6 +576,19 @@ class ParabolicMixtureMean(ParabolicMean):
         b = rng.normal(0.0, self.neuron_gate_sd) if self.neuron_gate_sd is not None else 0.0
         return np.r_[a, b]
 
+    def heldout_loglik(self, branches: Sequence[T0Branch]) -> float:
+        """Mean predictive log density of the pair theta of a branch of a NEW neuron: the mixture with the level effect
+        integrated (S_k + T) and the gate effect integrated over its quadrature grid (prior weights)."""
+        theta = np.vstack([self._fit_branch(b) for b in branches])
+        x = np.vstack([b.design for b in branches])
+        covs = self.covs + (self.neuron_cov[None] if self.neuron_cov is not None else 0.0)
+        comp = self._comp_loglik(theta, x, covs=covs)                                        # [n, K]
+        if self.neuron_gate_sd is None:
+            return float(np.logaddexp.reduce(self._log_pi(x) + comp, axis=1).mean())
+        z, logw = self._grid()
+        per = [np.logaddexp.reduce(self._log_pi(x, np.full(len(x), self.neuron_gate_sd * zj)) + comp, axis=1) + lw for zj, lw in zip(z, logw)]
+        return float(np.logaddexp.reduce(np.stack(per, axis=1), axis=1).mean())
+
     # ------------------------------------------------------------ sampling / io
     def component_probabilities(self, design: np.ndarray, gate_effect: float = 0.0) -> np.ndarray:
         return np.exp(self._log_pi(np.atleast_2d(design), np.array([gate_effect]) if gate_effect else None))
@@ -532,8 +616,9 @@ class ParabolicMixtureMean(ParabolicMean):
                 "settings": {"n_components": self.n_components, "max_components": self.max_components, "ridge": self.ridge,
                              "gate_ridge": self.gate_ridge, "cov_floor": self.cov_floor, "neuron_effect": self.neuron_effect,
                              "neuron_level": self.neuron_level, "neuron_gate": self.neuron_gate, "gate_grid": self.gate_grid,
-                             "neuron_iter": self.neuron_iter, "neuron_tol": self.neuron_tol},
-                "fit_info": self.fit_info}
+                             "neuron_iter": self.neuron_iter, "neuron_tol": self.neuron_tol, "subtype_prior_sd": self.subtype_prior_sd,
+                             "subtype_gate_prior_sd": self.subtype_gate_prior_sd},
+                "n_subtype": self.n_subtype, "fit_info": self.fit_info}
 
     @classmethod
     def from_dict(cls, d: Dict[str, Any]) -> "ParabolicMixtureMean":
@@ -543,6 +628,7 @@ class ParabolicMixtureMean(ParabolicMean):
         obj.neuron_gate_sd = None if d.get("neuron_gate_sd") is None else float(d["neuron_gate_sd"])
         obj.gate_direction = None if d.get("gate_direction") is None else np.asarray(d["gate_direction"])
         obj.coef, obj.cov = obj.coefs[0], obj.covs[0]
+        obj.n_subtype = int(d.get("n_subtype", 0))
         obj.fit_info = d.get("fit_info", {})
         return obj
 
@@ -620,6 +706,22 @@ class GamMean:
         obj = cls(d["n_basis"])
         obj.beta, obj.sigma_b = np.asarray(d["beta"]), float(d["sigma_b"])
         return obj
+
+
+def configure_subtypes(mean: Any, n_subtype: int, prior_sd: Optional[float], gate_prior_sd: float = 1.0) -> Any:
+    """Tell a mean model how many trailing design columns are detailed types and their prior. GAM has no prior of its own
+    for them: it keeps its plain ridge (a warning), the parabola models use N(0, tau^2)."""
+    if not n_subtype:
+        return mean
+    if not hasattr(mean, "subtype_prior_sd"):
+        warnings.warn(f"{type(mean).__name__}: detailed-type columns get the plain ridge of the model, not the prior", stacklevel=2)
+        return mean
+    if prior_sd is None:
+        raise ValueError("the design has detailed-type columns: give subtype_prior_sd (0 = no detailed types)")
+    mean.n_subtype, mean.subtype_prior_sd = int(n_subtype), float(prior_sd)
+    if hasattr(mean, "subtype_gate_prior_sd"):
+        mean.subtype_gate_prior_sd = float(gate_prior_sd)
+    return mean
 
 
 MEAN_MODELS = {"parabola": ParabolicMean, "parabola_mix": ParabolicMixtureMean, "parabola_mix_neuron": ParabolicMixtureNeuronMean, "gam": GamMean}
@@ -757,7 +859,10 @@ class T0Model:
     """Statistical trunk model (see module docstring)."""
 
     def __init__(self, mean_model: str = "parabola", length_bounds: Tuple[float, float] = (5000.0, 255500.0), direction: str = "multiscale",
-                 radius_residual: str = "multiscale", direction_options: Optional[Dict[str, Any]] = None) -> None:
+                 radius_residual: str = "multiscale", direction_options: Optional[Dict[str, Any]] = None,
+                 subtype_prior_sd: Optional[float] = None, subtype_gate_prior_sd: float = 1.0) -> None:
+        """``subtype_prior_sd``: prior sd of the detailed-type columns of the mean design (needed when the encoder has
+        subtypes; 0 = held at 0); ``subtype_gate_prior_sd``: the same for the gate of the mixture (log odds)."""
         if mean_model not in MEAN_MODELS:
             raise ValueError(f"mean_model must be one of {tuple(MEAN_MODELS)}")
         if direction not in ("multiscale", "tilt", "kappa"):
@@ -770,6 +875,8 @@ class T0Model:
         self.radius = None  # RadiusMultiScale | RadiusResidualModel | None (pooled)
         self.direction: Optional[DirectionModel] = None
         self.mean = MEAN_MODELS[mean_model]()
+        self.subtype_prior_sd = None if subtype_prior_sd is None else float(subtype_prior_sd)
+        self.subtype_gate_prior_sd = float(subtype_gate_prior_sd)
         self.length_model = LengthModel()
         self.length_bounds = tuple(float(b) for b in length_bounds)
         self.pooled = np.zeros(N_PARAMS)
@@ -799,6 +906,7 @@ class T0Model:
         t_start = time.time()
         say(f"[t0-fit] {len(branches)} branches: mean radius profile and length model ...")
         self.encoder = encoder
+        configure_subtypes(self.mean, getattr(encoder, "n_subtype", 0), self.subtype_prior_sd, self.subtype_gate_prior_sd)
         self.mean.fit(branches)
         self.length_model.fit([b.length for b in branches], [b.group for b in branches])
         say(f"[t0-fit] profile and length done ({time.time() - t_start:.0f} s); OU likelihood (L-BFGS, up to {max_iter} iterations) ...")
@@ -901,7 +1009,7 @@ class T0Model:
             meta.append({"group": group, "length": float(length), "n_nodes": n_nodes, "step": float(length) / (n_nodes - 1),
                          "design": self.encoder.row(c.get("species"), c.get("cell_type_binary"), c.get("compartment"), float(length),
                                                     None if c.get("soma_distance_start_nm") is None else float(c["soma_distance_start_nm"]) + 0.5 * float(length),
-                                                    c.get("is_terminal"))})
+                                                    c.get("is_terminal"), c.get("cell_type"))})
         n_max = max(m["n_nodes"] for m in meta)
         z = np.zeros((n, n_max, 3))
         phi = np.zeros((n, 3))

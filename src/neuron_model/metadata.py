@@ -123,10 +123,11 @@ def h01_metadata_file(metadata_root: Path, name: str) -> Optional[Path]:
     return None
 
 
-def load_metadata_tables(metadata_root: Path, compartment_table: Optional[Path] = None) -> Dict[str, Any]:
+def load_metadata_tables(metadata_root: Path, compartment_table: Optional[Any] = None) -> Dict[str, Any]:
     """``compartment_table``: a limb compartment table to use INSTEAD of the default one of its dataset (column
     ``dataset``, default minnie65), e.g. the direction rule (scripts/neuron_model/apical_by_direction.py
-    ``limb_compartments_direction.parquet``). Same format as minnie65_limb_compartments_length_rule.parquet."""
+    ``limb_compartments_direction.parquet``). Same format as minnie65_limb_compartments_length_rule.parquet. A list of
+    tables (2026-12-08) replaces the table of each of their datasets (Minnie65 and H01 direction tables at once)."""
     metadata_root = Path(metadata_root)
     if not metadata_root.exists():
         # A relative default (SpinePreprocessingConfig.metadata_root =
@@ -193,14 +194,16 @@ def load_metadata_tables(metadata_root: Path, compartment_table: Optional[Path] 
         metadata["compartments"]["minnie65"] = compartment_lookup(compartments)
         metadata["compartments"]["minnie"] = metadata["compartments"]["minnie65"]
 
-    if compartment_table is not None:
-        table = pd.read_parquet(compartment_table)
+    tables = [] if compartment_table is None else [compartment_table] if isinstance(compartment_table, (str, Path)) else list(compartment_table)
+    for path in tables:
+        table = pd.read_parquet(path)
         kind = str(table["dataset"].iloc[0]) if "dataset" in table.columns and len(table) else "minnie65"
         kind = "h01" if kind.lower().startswith("h01") else "minnie65" if kind.lower().startswith("minnie") else kind
         metadata["compartments"][kind] = compartment_lookup(table)
         if kind == "minnie65":
             metadata["compartments"]["minnie"] = metadata["compartments"]["minnie65"]
-        metadata["compartment_table"] = str(compartment_table)
+    if tables:
+        metadata["compartment_table"] = str(tables[0]) if len(tables) == 1 else [str(t) for t in tables]
 
     return metadata
 

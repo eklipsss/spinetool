@@ -8,7 +8,7 @@ the stage-8 morphometrics table of the S preprocessing. Output: one row per GROU
 - trunk (module T; branches eligible for T): medians over the branches of the median radius, the ratio of the proximal
   and distal radius, the flattening of the cross-section (ellipse b/a), the tortuosity, the rms bending, the length;
 - simple placement (module P; branches eligible for P): median density (spines per um), median number of spines, the
-  share of branches without spines;
+  share of branches without spines, the pooled density sum(n) / sum(L) and the mean number of spines per branch;
 - spatial placement (positioned spines of the P branches, POOLED over the branches of the group: a branch carries too
   few spines for a stable estimate):
     * pair correlation function g(r) of the spine positions s along the branch for r in 0-0.5 / 0.5-1 / 1-2 / 2-4 um
@@ -40,7 +40,10 @@ TRUNK_METRICS = ("radius_median_nm", "radius_ratio", "ellipse_ratio", "tortuosit
 # from the branch geometry (radius profile, bending on the node grid): only when the branches carry these columns
 # (``add_trunk_functionals`` with the local geometry pack), otherwise NaN; definitions = trunk_generation.fit.functionals
 GEOMETRY_TRUNK_METRICS = ("radius_cv", "kappa_autocorr")
-PLACEMENT_METRICS = ("density_per_um", "spines_per_branch", "share_empty")
+# the *_mean_* metrics (protocol v2, decision 2 of 2026-12-08): the median over branches is 0 for groups where most branches
+# are empty (inhibitory neurons), so a relative difference of medians is -1 or undefined; the pooled density sum(n) / sum(L)
+# and the mean count stay positive and are what the count model P0 reproduces (its mean)
+PLACEMENT_METRICS = ("density_per_um", "spines_per_branch", "share_empty", "density_mean_per_um", "spines_mean_per_branch")
 SPATIAL_METRICS = tuple(f"pcf_{int(a)}_{int(b)}" for a, b in PCF_BINS_NM) + ("gap_cv", "nn_along_nm", "nn_surface_nm")
 MARK_METRICS = ("nn_corr_log_volume", "nn_corr_length", "volume_vs_u")
 ALL_METRICS = TRUNK_METRICS + GEOMETRY_TRUNK_METRICS + PLACEMENT_METRICS + SPATIAL_METRICS + MARK_METRICS
@@ -56,6 +59,8 @@ METRIC_INFO: Dict[str, Dict[str, Any]] = {
     "length_nm": {"name": "Длина ветви", "unit": "мкм", "factor": 1e-3, "about": "длина центральной линии объединённой ветви", "module": "T"},
     "density_per_um": {"name": "Плотность шипиков", "unit": "мкм⁻¹", "factor": 1.0, "about": "шипиков на микрометр длины", "module": "P"},
     "spines_per_branch": {"name": "Число шипиков на ветвь", "unit": "", "factor": 1.0, "about": "медиана по ветвям", "module": "P"},
+    "density_mean_per_um": {"name": "Плотность шипиков (суммарная)", "unit": "мкм⁻¹", "factor": 1.0, "about": "все шипики группы / вся длина её ветвей", "module": "P"},
+    "spines_mean_per_branch": {"name": "Число шипиков на ветвь (среднее)", "unit": "", "factor": 1.0, "about": "среднее по ветвям", "module": "P"},
     "share_empty": {"diff": "abs", "name": "Доля ветвей без шипиков", "unit": "", "factor": 1.0, "about": "доля ветвей группы без единого шипика", "module": "P"},
     "pcf_0_500": {"diff": "abs", "name": "g(r), 0–0,5 мкм", "unit": "", "factor": 1.0, "about": "парная корреляция положений вдоль ветви; < 1 — отталкивание", "module": "P"},
     "pcf_500_1000": {"diff": "abs", "name": "g(r), 0,5–1 мкм", "unit": "", "factor": 1.0, "about": "парная корреляция положений вдоль ветви", "module": "P"},
@@ -255,6 +260,10 @@ def group_table(branches: pd.DataFrame, spines: pd.DataFrame, *, min_branches: i
         row["density_per_um"] = float(gp["density_per_um"].median()) if len(gp) >= min_branches else float("nan")
         row["spines_per_branch"] = float(gp["n_spines"].median()) if len(gp) >= min_branches else float("nan")
         row["share_empty"] = float(gp["empty"].mean()) if len(gp) >= min_branches else float("nan")
+        enough = len(gp) >= min_branches
+        total_um = float(gp["length_nm"].sum()) / 1000.0
+        row["density_mean_per_um"] = float(gp["n_spines"].sum()) / total_um if enough and total_um > 0 else float("nan")
+        row["spines_mean_per_branch"] = float(gp["n_spines"].mean()) if enough else float("nan")
         mask = np.ones(len(sp), bool)
         for k, v in zip(group_by, group):
             mask &= (sp[k] == v).to_numpy()

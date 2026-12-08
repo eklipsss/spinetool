@@ -272,3 +272,24 @@ def test_condition_layer_learning_rate_multiplier():
     lr0, lr1 = (g["lr"] for g in opt.param_groups)
     assert lr1 / lr0 == pytest.approx(100.0)  # the schedule keeps the ratio
     assert len(make_optimizer(model, {"name": "adamw", "lr": 1e-5}).param_groups) == 1
+
+
+def test_spine_conditions_take_one_compartment_table_per_dataset(tmp_path):
+    """v5 (2026-12-08): the direction tables of Minnie65 AND H01 replace the default of their dataset at once."""
+    import pandas as pd
+
+    from src.neuron_model.spine_generation.conditioning import spine_conditions
+
+    root = tmp_path / "datasets"
+    root.mkdir()
+    tables = []
+    for kind, neuron in (("minnie65", "111"), ("h01", "neuron_222")):
+        path = tmp_path / f"{kind}.parquet"
+        pd.DataFrame({"dataset": [kind, kind], "neuron": [neuron, neuron], "limb": [f"{neuron}_limb_000", f"{neuron}_limb_001"],
+                      "limb_id": [0, 1], "compartment": ["apical", "basal"]}).to_parquet(path)
+        tables.append(path)
+    frame = pd.DataFrame({"dataset": ["minnie65", "H01_Seg", "H01_Seg"], "neuron_id": ["111", "neuron_222", "neuron_222"], "limb_id": [0, 1, 5]})
+    out = spine_conditions(frame, root, tables)
+    assert out["compartment"].tolist()[:2] == ["apical", "basal"]
+    assert out["compartment"].isna().tolist() == [False, False, True]
+    assert spine_conditions(frame, root)["compartment"].isna().all()       # without the tables: no compartment here

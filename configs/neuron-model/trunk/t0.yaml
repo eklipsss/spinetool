@@ -38,3 +38,13 @@ model:
     kappa_radius_edges_nm: [200.0, 300.0, 500.0]
     radius_min_from_data: true
   keep_thickness_attempts: 19
+  # 2026-12-08 (stage 3 of the protocol v2; on only if stage 2 keeps the detailed type as a condition of T): one column per
+  # detailed type with >= subtype_min_neurons training neurons, LAST in the mean design (deviation from the binary type),
+  # Gaussian prior N(0, tau^2) on log r_L and log r_0/r_L; tau chosen per mean variant by the predictive density of the
+  # profile pair on val among subtype_prior_sd (0 = without detailed types, always tried); the gate of the mixture gets the
+  # prior N(0, subtype_gate_prior_sd^2) on the log odds. GAM keeps its ridge.
+  subtypes: false
+  subtype_min_neurons: 3
+  subtype_prior_sd: [0.05, 0.1, 0.2, 0.4]
+  subtype_gate_prior_sd: 1.0
+  subtype_fixed_tau: null         # cross-validation (cv_tp_neurons.py): the tau of the main run, so the held-out fold does not choose it

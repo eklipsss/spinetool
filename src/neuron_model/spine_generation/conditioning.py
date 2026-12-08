@@ -204,12 +204,15 @@ def enabled_from_report(report_path: Path, *, mode: str = "auto") -> Optional[Li
     return [name for name, block in report["blocks"].items() if block.get("enabled")]
 
 
-def spine_conditions(frame: pd.DataFrame, metadata_root: Path) -> pd.DataFrame:
+def spine_conditions(frame: pd.DataFrame, metadata_root: Path, compartment_tables: Optional[Sequence[Path]] = None) -> pd.DataFrame:
     """One row per spine of ``frame`` (needs ``dataset``, ``neuron_id``, ``limb_id``): the value of every block.
-    Cell type / compartment from the metadata tables (fixed lookup), never from stale manifest columns."""
+    Cell type / compartment from the metadata tables (fixed lookup), never from stale manifest columns.
+    ``compartment_tables``: limb compartment tables replacing the default of their dataset (the direction tables of the
+    evaluation protocol for Minnie65 and H01; without them Minnie65 uses the length rule of the repository and H01 has no
+    compartment)."""
     from ..metadata import LABID_GROUPS, cell_type_binary, dataset_kind, labid_group, load_metadata_tables
 
-    meta = load_metadata_tables(Path(metadata_root))
+    meta = load_metadata_tables(Path(metadata_root), [Path(t) for t in compartment_tables] if compartment_tables else None)
     kinds = frame["dataset"].astype(str).map(dataset_kind)
     neuron = frame["neuron_id"].astype(str)
     limb = pd.to_numeric(frame["limb_id"], errors="coerce")

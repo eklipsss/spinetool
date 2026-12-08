@@ -184,6 +184,42 @@ def calibrate_limits(train: Sequence[T0Branch], options: Optional[Dict[str, Any]
                                  radius_min_from_data=bool(o.get("radius_min_from_data", False)))
 
 
+def choose_subtype_prior(train: Sequence[T0Branch], val: Sequence[T0Branch], mean_kind: str, n_subtype: int, taus: Sequence[float],
+                         gate_prior_sd: float = 1.0, log=functools.partial(print, flush=True)) -> Dict[str, Any]:
+    """Prior sd tau of the detailed-type columns of ONE mean model (the profile pair theta = (log r_L, log r_0/r_L) only, seconds
+    to minutes): fitted on train for every tau (0 = without detailed types), scored by the mean predictive log density of
+    theta on the validation branches (a branch of a new neuron: the neuron effects integrated, ``heldout_loglik``). As P0: the
+    detailed types stay only when they improve the held-out density. Declared before the run: the largest density wins."""
+    from .models.t0_statistical import MEAN_MODELS, configure_subtypes
+
+    rows = []
+    for tau in sorted({0.0, *[float(t) for t in taus]}):
+        m = configure_subtypes(MEAN_MODELS[mean_kind](), n_subtype, tau, gate_prior_sd)
+        m.fit(train)
+        ll = m.heldout_loglik(val)
+        rows.append({"tau": tau, "val_loglik_per_branch": ll, "k": (getattr(m, "fit_info", None) or {}).get("chosen_k")})
+    base = rows[0]["val_loglik_per_branch"]
+    for r in rows:
+        r["gain"] = r["val_loglik_per_branch"] - base
+    best = max(rows, key=lambda r: r["val_loglik_per_branch"])
+    log(f"[t0-subtype] {mean_kind}: " + "; ".join(f"tau {r['tau']:g}: val loglik/branch {r['val_loglik_per_branch']:.4f} ({r['gain']:+.4f}, K {r['k']})" for r in rows)
+        + f" -> tau {best['tau']:g}" + (" (no detailed types)" if best["tau"] == 0 else ""))
+    return {"rows": rows, "chosen": float(best["tau"])}
+
+
+def _log_subtype_coefficients(model: T0Model, encoder: DesignEncoder, log) -> None:
+    """Coefficients of the detailed types on log r_L (per component of the mixture), in % of the radius."""
+    mean = model.mean
+    coefs = getattr(mean, "coefs", None)
+    coefs = np.asarray(coefs) if coefs is not None else np.asarray(mean.coef)[None]
+    n = encoder.n_subtype
+    parts = []
+    for i, t in enumerate(encoder.subtypes):
+        vals = [100.0 * (np.exp(c[len(c) - n + i, 0]) - 1.0) for c in coefs]
+        parts.append(f"{t} " + "/".join(f"{v:+.0f}" for v in vals))
+    log(f"[t0-subtype] r_L of the detailed type against its binary type, % (per component): " + ", ".join(parts))
+
+
 def fit_t0(
     train: Sequence[T0Branch],
     val: Sequence[T0Branch],
@@ -202,8 +238,15 @@ def fit_t0(
     seed: int = 0,
     limits_options: Optional[Dict[str, Any]] = None,
     keep_thickness_attempts: int = 0,
+    subtype_prior_sds: Sequence[float] = (),
+    subtype_gate_prior_sd: float = 1.0,
+    subtype_fixed_tau: Optional[float] = None,
     log=functools.partial(print, flush=True),
 ) -> Dict[str, Any]:
+    """``subtype_prior_sds`` (detailed cell type, 2026-12-08): with an encoder that has subtype columns, the prior sd tau of
+    each mean variant is chosen among these values (0 always included = no detailed types) by the predictive density of the
+    pair theta on the validation branches (``choose_subtype_prior``), before the full fit. ``subtype_fixed_tau``: use this tau
+    without a choice (cross-validation: the tau of the main run, so the held-out fold is not used to choose it)."""
     rng = np.random.default_rng(seed)
     log(f"[t0] {len(train)} train / {len(val)} validation branches: calibrating the validity checks ...")
     limits = calibrate_limits(train, limits_options)
@@ -229,9 +272,24 @@ def fit_t0(
     results: Dict[str, Any] = {}
     models: Dict[str, T0Model] = {}
     requests = [dict(c, length_nm=b.length, step_nm=b.step) for c, b in zip(val_conditions, val)]
+    subtype_choice: Dict[str, Any] = {}
+    n_sub = int(getattr(encoder, "n_subtype", 0))
     for mean in mean_models:
+        tau = None
+        if n_sub and mean != "gam" and subtype_fixed_tau is not None:
+            tau = float(subtype_fixed_tau)
+            subtype_choice[mean] = {"rows": [], "chosen": tau, "fixed": True}
+            log(f"[t0-subtype] {mean}: tau {tau:g} fixed (no choice)")
+        elif n_sub and mean != "gam":
+            if not subtype_prior_sds:
+                raise ValueError("the encoder has detailed-type columns: give subtype_prior_sds (model.subtype_prior_sd)")
+            subtype_choice[mean] = choose_subtype_prior(train, val, mean, n_sub, subtype_prior_sds, subtype_gate_prior_sd, log=log)
+            tau = subtype_choice[mean]["chosen"]
         log(f"[t0] variant {mean}: fitting ...")
-        model = T0Model(mean, length_bounds=length_bounds, direction=direction, radius_residual=radius_residual, direction_options=direction_options).fit(train, encoder=encoder, shrinkage_std=shrinkage_std, max_iter=max_iter, progress=log)
+        model = T0Model(mean, length_bounds=length_bounds, direction=direction, radius_residual=radius_residual, direction_options=direction_options,
+                        subtype_prior_sd=tau, subtype_gate_prior_sd=subtype_gate_prior_sd).fit(train, encoder=encoder, shrinkage_std=shrinkage_std, max_iter=max_iter, progress=log)
+        if n_sub and mean != "gam":
+            _log_subtype_coefficients(model, encoder, log)
         info = getattr(model.mean, "fit_info", None)
         if info:  # parabola_mix: chosen number of components, BIC per K, components (weight, r_L at the intercept, sd)
             log(f"[t0] variant {mean}: K = {info['chosen_k']}; BIC per K " + ", ".join(f"{k}: {v['bic']:.0f}" for k, v in info["per_k"].items())
@@ -309,5 +367,6 @@ def fit_t0(
         "variants": results, "chosen": chosen, "direction": models[chosen].direction.to_dict() if models[chosen].direction is not None else None,
         "radius_residual": models[chosen].radius.to_dict() if models[chosen].radius is not None else None,
         "pooled_ou": {"length_scales_nm": models[chosen].params_for("__pooled__").length_scales.tolist()},
+        "subtypes": {"columns": list(getattr(encoder, "subtypes", ())), "choice": subtype_choice} if n_sub else None,
     }
     return {"models": models, "chosen": chosen, "limits": limits, "report": report}

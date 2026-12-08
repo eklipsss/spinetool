@@ -31,27 +31,9 @@ if str(REPO_ROOT) not in sys.path:
 
 from src.neuron_model.global_report import protocol as pr  # noqa: E402
 from src.neuron_model.global_report.datasets import load_spine_frame  # noqa: E402
-from src.neuron_model.spine_generation.evaluation.attachment import DownFacingCapFinder  # noqa: E402
 from src.neuron_model.spine_generation.evaluation.density_ratio import METRICS  # noqa: E402
-from src.neuron_model.spine_generation.evaluation.inputs import load_generated_set  # noqa: E402
-from src.neuron_model.spine_generation.evaluation.morphometrics import cached_generated_morphometrics  # noqa: E402
 from src.neuron_model.spine_generation.twins import choose_accepted, fit_selectors, score_with  # noqa: E402
-
-
-def twin_metrics(folder: Path, workers: int) -> pd.DataFrame:
-    """Every candidate of a twins folder with its morphometrics (base found by DownFacingCapFinder, as evaluate_generators.py)."""
-    table = pd.read_parquet(folder / "twins.parquet")
-    meshes, reports, ids = load_generated_set(folder, "postprocessed")
-    m = cached_generated_morphometrics(folder, "postprocessed", meshes, ids, attachment_finder=DownFacingCapFinder(), compute_chords=False,
-                                       workers=workers)
-    m["valid"] = [bool(r.get("is_valid")) for r in reports]
-    m["sample_index"] = [int(str(i).split("_")[-1]) for i in m["sample_id"]]
-    out = table.merge(m, on="sample_index", how="left")
-    out["mesh_present"] = out["mesh_present"].fillna(False).astype(bool)
-    missing = int((~out["sample_index"].isin(m["sample_index"])).sum())
-    if missing:
-        print(f"  {folder.name}: {missing} listed samples have no folder yet (generation not finished?)", flush=True)
-    return out
+from src.neuron_model.spine_generation.twins import twin_morphometrics as twin_metrics  # noqa: E402
 
 
 def main() -> None:

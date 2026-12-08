@@ -63,8 +63,9 @@ REAL, GENERATED = "real", "generated"
 REPRO_FACTORS = ("cell_type_binary", "cell_type", "compartment")
 CONDITION_COLUMNS = ("cell_type_binary", "cell_type", "compartment", "species")
 # branch metrics a T/P set can carry (no ellipse in T0, no spine meshes for the marks)
-TP_METRICS = ("radius_median_nm", "radius_ratio", "tortuosity", "kappa_rms", "length_nm", "density_per_um", "spines_per_branch",
-              "share_empty", "pcf_0_500", "pcf_500_1000", "pcf_1000_2000", "pcf_2000_4000", "gap_cv", "nn_along_nm")
+TP_METRICS = ("radius_median_nm", "radius_ratio", "radius_cv", "tortuosity", "kappa_rms", "kappa_autocorr", "length_nm", "density_per_um",
+              "spines_per_branch", "density_mean_per_um", "spines_mean_per_branch", "share_empty", "pcf_0_500", "pcf_500_1000",
+              "pcf_1000_2000", "pcf_2000_4000", "gap_cv", "nn_along_nm", "nn_surface_nm")
 
 
 def generated_factors(names: Sequence[str] = REPRO_FACTORS) -> Tuple[Factor, ...]:
@@ -96,7 +97,9 @@ def trunk_branch_metrics(record: Dict[str, Any]) -> Dict[str, float]:
     return {"length_nm": length, "radius_median_nm": float(np.median(r)),
             "radius_proximal_nm": float(prox.mean()) if len(prox) else float(r[0]),
             "radius_distal_nm": float(dist.mean()) if len(dist) else float(r[-1]),
-            "tortuosity": float(f["tortuosity"]), "kappa_rms": float(f["kappa_rms_per_nm"])}
+            "tortuosity": float(f["tortuosity"]), "kappa_rms": float(f["kappa_rms_per_nm"]),
+            # protocol v2 (2026-12-08): the same definitions as branch_statistics.add_trunk_functionals on the real tables
+            "radius_cv": float(f.get("radius_cv", np.nan)), "kappa_autocorr": float(f.get("kappa_autocorr_1um", np.nan))}
 
 
 def tp_branch_tables(branches: pd.DataFrame, trunks: Sequence[Dict[str, Any]], placements: Dict[int, pd.DataFrame],
@@ -127,15 +130,21 @@ def tp_branch_tables(branches: pd.DataFrame, trunks: Sequence[Dict[str, Any]], p
         if thin:
             f = position_keep_fraction(row.get("n_spines_in_range"), row.get("n_with_position"))
             keep.append(f)
-            s = s[position_keep_mask(len(s), f, rng)]
+            keep_idx = position_keep_mask(len(s), f, rng)
+            s = s[keep_idx]
         length = float(np.asarray(t["s"], float)[-1])
-        gs.append(pd.DataFrame({"neuron_id": neuron, "limb_id": limb, "merged_branch_id": i, "s": s, "u": s / max(length, 1e-9)}))
+        th = p["theta"].to_numpy(float) if (p is not None and "theta" in p.columns) else np.full(len(p) if p is not None else 0, np.nan)
+        if thin:
+            th = th[keep_idx]
+        gs.append(pd.DataFrame({"neuron_id": neuron, "limb_id": limb, "merged_branch_id": i, "s": s, "u": s / max(length, 1e-9), "theta": th,
+                                "radius_at_s": np.interp(s, np.asarray(t["s"], float), np.asarray(t["radius"], float))}))
         n_real = row.get("n_spines_in_range")
         rb.append({**base, **trunk_branch_metrics(source_trunks[key]), "n_spines": float(n_real) if n_real is not None and pd.notna(n_real) else np.nan})
         sp = source_spines.get(key)
         if sp is not None and len(sp):
-            rs.append(pd.DataFrame({"neuron_id": neuron, "limb_id": limb, "merged_branch_id": i, "s": sp["s"].to_numpy(float), "u": sp["u"].to_numpy(float)}))
-    empty = pd.DataFrame(columns=["neuron_id", "limb_id", "merged_branch_id", "s", "u"])
+            rs.append(pd.DataFrame({"neuron_id": neuron, "limb_id": limb, "merged_branch_id": i, "s": sp["s"].to_numpy(float), "u": sp["u"].to_numpy(float),
+                                    **{c: sp[c].to_numpy(float) for c in ("theta", "radius_at_s") if c in sp.columns}}))
+    empty = pd.DataFrame(columns=["neuron_id", "limb_id", "merged_branch_id", "s", "u", "theta", "radius_at_s"])
     if len(kinds) > 1:
         raise ValueError(f"a generated set mixes source datasets {sorted(kinds)}")
     return {"generated_branches": pd.DataFrame(gb), "real_branches": pd.DataFrame(rb),

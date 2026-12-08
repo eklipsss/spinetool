@@ -1,7 +1,8 @@
 # Unified evaluation protocol, version 2 (docs/neuron-model/specs/evaluation-protocol-v2-draft.md).
 # Stage 0 (scripts/neuron_model/freeze_protocol_data.py) and stage 1-2 (scripts/neuron_model/build_effect_table.py) read this file.
-# Values marked OPEN are proposals of the draft (section 7) until the user decides; change them HERE before the first real run,
-# and do not change them after looking at the results.
+# Decisions 1-5 of the draft (section 7) are taken (1, 5: 2026-12-03; 2-4: 2026-12-08). Do not change this file after looking at
+# the stage-4 results. Changed on 2026-12-08 AFTER the first stage-1 run (BB, freeze v2): thresholds of gap_cv / kappa_autocorr
+# fixed, and the counts of P compared by means (see metrics.P) -> new freeze v3 (a changed protocol file is a changed input).
 
 version: 2
 
@@ -12,7 +13,9 @@ split_part: train
 metrics:
   S: [Length, Volume, Area, ConvexHullVolume, ConvexHullRatio, JunctionArea, OpenAngle, CVD, AverageDistance, LengthVolumeRatio, LengthAreaRatio]
   T: [radius_median_nm, radius_ratio, radius_cv, tortuosity, kappa_rms, kappa_autocorr]
-  P: [density_per_um, spines_per_branch, share_empty, pcf_0_500, pcf_500_1000, pcf_1000_2000, pcf_2000_4000, gap_cv, nn_along_nm, nn_surface_nm]
+  # counts by MEANS (decision 2, 2026-12-08): the median over branches is 0 in groups where most branches are empty (inhibitory),
+  # the relative difference of medians was -1 / undefined in stage 1 (BB); density_mean_per_um = sum(n) / sum(L) of the group
+  P: [density_mean_per_um, spines_mean_per_branch, share_empty, pcf_0_500, pcf_500_1000, pcf_1000_2000, pcf_2000_4000, gap_cv, nn_along_nm, nn_surface_nm]
 
 # factors of stage 1 (names of global_report.factors.FACTORS); "dataset" is descriptive (confounded), it is still tested so
 # that the condition rule can use it: a model trained on two datasets must know the dataset whenever the data differ
@@ -22,7 +25,7 @@ factors: [cell_type_binary, cell_type, compartment, dataset]
 # axon carry boutons / fragments, the generator never places spines there (2026-12-06; was missing in data_freeze_v1)
 exclude_compartments: [axon_like]
 
-# practical thresholds (decision 2, OPEN): relative difference of the medians for size-like metrics, absolute difference for
+# practical thresholds (decision 2, taken 2026-12-08): relative difference of the medians for size-like metrics, absolute difference for
 # shares, g(r) and the other metrics marked "diff: abs" (branch_statistics.METRIC_INFO)
 thresholds:
   relative: 0.05
@@ -32,8 +35,8 @@ thresholds:
     pcf_500_1000: 0.10
     pcf_1000_2000: 0.10
     pcf_2000_4000: 0.10
-    gap_cv: 0.05            # OPEN, not in the draft: CV of the gaps is ~1 (Poisson)
-    kappa_autocorr: 0.05    # OPEN, not in the draft: autocorrelation of the bending at 1 um, 0.2-0.6 in the data
+    gap_cv: 0.05            # CV of the gaps is ~1 (Poisson)
+    kappa_autocorr: 0.05    # autocorrelation of the bending at 1 um, 0.2-0.6 in the data
 
 # which factors are known when the module generates (a factor unknown at generation cannot be a condition)
 known_at_generation:
@@ -50,3 +53,13 @@ statistics:
   n_permutations: 10000
   n_boot: 2000
   seed: 0
+
+# stage 4 (decisions 3 and 4, 2026-12-08; scripts/neuron_model/protocol_stage4.py)
+stage4:
+  twins_per_neuron: 30           # S: listed real spines per validation neuron (all of a neuron with fewer)
+  main_s_generator: mogen_drs    # MoGen + density-ratio selection (fitted on train twins of another seed); mogen shown next to it
+  candidates: 4                  # K candidates per twin; raised to 8 (same folder, generation resumes) if more than
+  candidates_extend_to: 8        #   max_without_accepted of the twins have no accepted candidate - rule fixed before the run
+  max_without_accepted: 0.05
+  descriptive_datasets: [h01]    # H01 val (9 neurons): numbers only; H01 T / P judged by the neuron cross-validation (all 88)
+  seeds: 2                       # generation seeds, pooled; each seed also alone (stability table)

@@ -5,7 +5,8 @@ GPU; run on Windows. Point clouds -> normals -> Screened Poisson with the recons
         --list runs\\analysis\\neuron-model\\protocol_v2\\twins_val.parquet --candidates 4 --seed 1 --guidance 1.25
 
 Every twin gets ``--candidates`` samples with the conditions of its neuron (blocks of ``--blocks``, default every block the model
-has enabled; the others unknown). Candidate k of twin t = sample ``t * K + k`` (noise index of the same number), written to
+has enabled; the others unknown). Candidate k of twin t = sample ``k * 100000 + t`` (noise index of the same number; twins.noise_index:
+independent of K, so a larger --candidates later only adds samples to the same folder), written to
 ``<run>/meshes/<tag>/sample_<index>`` (the layout of generate_mogen.py, read by evaluate_generators.py) and listed in
 ``<tag>/twins.parquet`` (sample, twin, candidate, neuron, conditions). Resumable: samples whose postprocessed mesh exists are
 skipped, so the same command continues an interrupted run. ``mogen`` = candidate 0; ``mogen_drs`` = first accepted candidate
@@ -54,6 +55,8 @@ def main() -> None:
     ap.add_argument("--batch-size", type=int, default=8)
     ap.add_argument("--chunk", type=int, default=256, help="samples per generation call (progress is saved after each)")
     ap.add_argument("--steps", type=int, help="override flow.inference_steps")
+    ap.add_argument("--poisson-config", type=Path, help="reconstruction config (default: reconstruction.poisson_config of the run, which for "
+                    "the MoGen runs is the pre-calibration poisson.yaml; the chosen chain is poisson_sweep/d8_pw8.yaml, chain R)")
     ap.add_argument("--tag", help="output folder name (default twins_<list>_k<K>_g<w>_seed_<s>)")
     ap.add_argument("--limit", type=int, help="only the first N twins (smoke test)")
     args = ap.parse_args()
@@ -71,7 +74,7 @@ def main() -> None:
     cond = twin_conditions(twins, blocks)
     vectors = encoder.encode_frame(cond)
     K = int(args.candidates)
-    tag = args.tag or f"twins_{args.list.stem}_k{K}_g{args.guidance:g}_seed_{args.seed}"
+    tag = args.tag or f"twins_{args.list.stem}_g{args.guidance:g}_seed_{args.seed}"   # no K: a larger K extends the same folder
     out = run.meshes / tag
     out.mkdir(parents=True, exist_ok=True)
 
@@ -84,8 +87,12 @@ def main() -> None:
     table_path = out / "twins.parquet"
     if table_path.exists():
         old = pd.read_parquet(table_path)
-        if list(old["sample_index"]) != list(table["sample_index"]) or list(old["twin_id"]) != list(table["twin_id"]):
-            raise SystemExit(f"{table_path} belongs to another list / K: choose another --tag")
+        key = ["sample_index", "twin_id", "candidate"]
+        known = set(map(tuple, table[key].to_numpy().tolist()))
+        if not set(map(tuple, old[key].to_numpy().tolist())) <= known or set(old["twin_id"]) != set(table["twin_id"]):
+            raise SystemExit(f"{table_path} belongs to another list (or a larger K): choose another --tag")
+        if len(old) < len(table):
+            print(f"{tag}: K raised, {len(table) - len(old)} new candidate samples are added to the existing ones", flush=True)
     table.to_parquet(table_path, index=False)
 
     model = PointInfinity(PointInfinityConfig(**json.loads((run.root / "model_config.json").read_text())))
@@ -96,13 +103,15 @@ def main() -> None:
     model.to(device)
     flow = cfg["flow"]
     steps = int(args.steps or flow["inference_steps"])
-    rec_cfg = load_config(resolve_path(cfg["reconstruction"]["poisson_config"]))
+    poisson_config = args.poisson_config or resolve_path(cfg["reconstruction"]["poisson_config"])
+    rec_cfg = load_config(Path(poisson_config))
     poisson = PoissonParams.from_mapping(rec_cfg["poisson"])
     k_normal = int(rec_cfg["normals"]["k_normal"])
     writer = SampleWriter(run.meshes)
     base_config = {"solver": flow.get("inference_solver", "midpoint"), "n_steps": steps, "schedule": flow.get("inference_schedule", "mogen_cosine"),
                    "coord_scale": float(cfg["data"]["coord_scale"]), "n_points": int(cfg["data"]["n_points"]), "generation_seed": args.seed,
-                   "checkpoint_id": checkpoint_id, "guidance": args.guidance, "blocks": blocks, "twin_list": str(args.list), "candidates": K}
+                   "checkpoint_id": checkpoint_id, "guidance": args.guidance, "blocks": blocks, "twin_list": str(args.list), "candidates": K,
+                   "poisson_config": str(poisson_config)}
     write_json(out / "twins_generation.json", base_config)
 
     def done(i: int) -> bool:

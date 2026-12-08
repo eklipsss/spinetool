@@ -10,8 +10,13 @@ Two generators are evaluated from one generation run: ``mogen`` = candidate 0 of
 ``n_candidates`` candidates accepted by density-ratio rejection (fitted on the TRAIN part only, see ``choose_accepted``). A twin with
 no accepted candidate is kept as missing and counted (``n_without_accepted``): dropping it silently would change the composition.
 
-Noise: candidate k of twin t uses the noise index ``t * n_candidates + k`` of ``generate_point_clouds``, so a twin's samples do not
-depend on how the list is cut into calls, and ``mogen`` of K = 1 and K = 4 runs is the same spine.
+Noise: candidate k of twin t uses the noise index ``k * CANDIDATE_STRIDE + t`` of ``generate_point_clouds``. A twin's samples do
+not depend on how the list is cut into calls, and they do not depend on K: ``mogen`` (candidate 0) is the same spine for every
+K, and raising K later only ADDS candidates K..K'-1 (the generation resumes, nothing is redrawn; the acceptance draw u of
+``choose_accepted`` is per (seed, twin, candidate), so the first accepted among the old candidates stays the first). Until
+2026-12-08 the index was ``t * K + k``, which changed every sample when K changed (no twins had been generated then).
+Indices stay below 1 000 003, the seed multiplier of ``generate_point_clouds`` (``seed * 1 000 003 + index``), so two seeds
+never share a noise.
 """
 
 from __future__ import annotations
@@ -63,8 +68,21 @@ def twin_conditions(twins: pd.DataFrame, blocks: Optional[Sequence[str]] = None)
     return cond
 
 
-def noise_index(twin_id: np.ndarray, candidate: np.ndarray, n_candidates: int) -> np.ndarray:
-    return np.asarray(twin_id, dtype=np.int64) * int(n_candidates) + np.asarray(candidate, dtype=np.int64)
+CANDIDATE_STRIDE = 100_000   # more twins than any list (Minnie65 + H01 train, 30 per neuron: ~20 000)
+MAX_CANDIDATES = 10          # 10 * 100 000 = 1 000 000 < 1 000 003
+
+
+def noise_index(twin_id: np.ndarray, candidate: np.ndarray, n_candidates: Optional[int] = None) -> np.ndarray:
+    """Noise index of candidate ``candidate`` of twin ``twin_id``; independent of the number of candidates (the argument is
+    only checked)."""
+    t = np.asarray(twin_id, dtype=np.int64)
+    k = np.asarray(candidate, dtype=np.int64)
+    if t.size and (t.min() < 0 or t.max() >= CANDIDATE_STRIDE):
+        raise ValueError(f"twin ids must lie in [0, {CANDIDATE_STRIDE})")
+    top = max(int(k.max()) + 1 if k.size else 0, int(n_candidates or 0))
+    if top > MAX_CANDIDATES or (k.size and k.min() < 0):
+        raise ValueError(f"at most {MAX_CANDIDATES} candidates per twin")
+    return k * CANDIDATE_STRIDE + t
 
 
 def choose_accepted(candidates: pd.DataFrame, accept_prob: np.ndarray, *, seed: int = 0) -> pd.DataFrame:
@@ -119,4 +137,54 @@ def score_with(selectors: Mapping[Any, Any], frame: pd.DataFrame, by: Optional[s
     return out
 
 
-__all__ = ["TWIN_COLUMNS", "choose_accepted", "fit_selectors", "make_twin_list", "noise_index", "score_with", "twin_conditions"]
+def _digits(values: pd.Series) -> pd.Series:
+    return pd.to_numeric(values.astype(str).str.extract(r"(\d+)")[0], errors="coerce").fillna(-1).astype(np.int64).astype(str)
+
+
+def twin_spine_key(dataset: pd.Series, neuron: pd.Series, limb: pd.Series, branch: pd.Series, spine: pd.Series) -> pd.Series:
+    """Format-free key of a spine: dataset kind / raw neuron id / limb, branch and spine NUMBERS. The twin list (stage-8 tables:
+    limb as a number, branch maybe a float) and a preprocessing manifest (``limb_003``, ``branch_012``, ``spine_007``) name the
+    same spine differently."""
+    from ..metadata import dataset_kind
+
+    kind = dataset.astype(str).map(dataset_kind)
+    return kind + "/" + neuron.astype(str) + "/" + _digits(limb) + "/" + _digits(branch) + "/" + _digits(spine)
+
+
+def match_manifest(twins: pd.DataFrame, manifest: pd.DataFrame,
+                   columns: Sequence[str] = ("spine_key", "local_sealed_mesh_path", "pointcloud_8192_path")) -> pd.DataFrame:
+    """Twin list + the manifest paths of its real spines (left join: a listed spine absent from the manifest keeps NaN paths and is
+    reported by the caller, never silently dropped)."""
+    t = twins.assign(_k=twin_spine_key(twins["dataset"], twins["raw_neuron_id"], twins["limb_id"], twins["branch_id"], twins["spine_id"]))
+    m = manifest.assign(_k=twin_spine_key(manifest["dataset"], manifest["neuron_id"], manifest["limb_id"], manifest["branch_id"], manifest["spine_id"]))
+    m = m[["_k", *[c for c in columns if c in m.columns]]].drop_duplicates("_k")
+    return t.merge(m, on="_k", how="left").drop(columns="_k")
+
+
+def twin_morphometrics(folder, workers: int = 1) -> pd.DataFrame:
+    """Every sample listed in ``<folder>/twins.parquet`` with the morphometrics of its postprocessed mesh (base found by
+    ``DownFacingCapFinder``, as ``evaluate_generators.py``; cached next to the meshes), ``valid`` and ``mesh_present``. Used for the
+    generated candidates (select_spine_twins.py) and for the reconstruction floor (make_twin_floor.py), so both sides are measured
+    by the same code."""
+    from pathlib import Path
+
+    from .evaluation.attachment import DownFacingCapFinder
+    from .evaluation.inputs import load_generated_set
+    from .evaluation.morphometrics import cached_generated_morphometrics
+
+    folder = Path(folder)
+    table = pd.read_parquet(folder / "twins.parquet")
+    meshes, reports, ids = load_generated_set(folder, "postprocessed")
+    m = cached_generated_morphometrics(folder, "postprocessed", meshes, ids, attachment_finder=DownFacingCapFinder(), compute_chords=False,
+                                       workers=workers)
+    m["valid"] = [bool(r.get("is_valid")) for r in reports]
+    m["sample_index"] = [int(str(i).split("_")[-1]) for i in m["sample_id"]]
+    out = table.merge(m, on="sample_index", how="left")
+    out["mesh_present"] = out["mesh_present"].fillna(False).astype(bool)
+    missing = int((~out["sample_index"].isin(m["sample_index"])).sum())
+    if missing:
+        print(f"  {folder.name}: {missing} listed samples have no folder yet (generation not finished?)", flush=True)
+    return out
+
+
+__all__ = ["CANDIDATE_STRIDE", "MAX_CANDIDATES", "TWIN_COLUMNS", "choose_accepted", "fit_selectors", "make_twin_list", "match_manifest", "noise_index", "score_with", "twin_conditions", "twin_morphometrics", "twin_spine_key"]

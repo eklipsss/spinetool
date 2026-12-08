@@ -62,7 +62,13 @@ def main() -> None:
     soma_mid = None
     if bool(m.get("use_soma_distance", False)):  # distance of the branch midpoint to the soma (NaN: unknown), terminal flag
         soma_mid = (tr["soma_distance_start_nm"].astype(float) + 0.5 * tr["length_nm"].astype(float)).tolist()
-    encoder = DesignEncoder.fit(tr["length_nm"].astype(float).tolist(), soma_mid)
+    sub = {}
+    if bool(m.get("subtypes", False)):  # detailed cell type columns (2026-12-08, stage 3 of the protocol v2; as P0)
+        sub = {"cell_types": tr["cell_type"].tolist() if "cell_type" in tr.columns else [None] * len(tr), "neurons": tr["neuron_id"].astype(str).tolist(),
+               "subtype_min_neurons": int(m.get("subtype_min_neurons", 3))}
+    encoder = DesignEncoder.fit(tr["length_nm"].astype(float).tolist(), soma_mid, **sub)
+    if sub:
+        print(f"[t0] detailed types with >= {sub['subtype_min_neurons']} training neurons: {list(encoder.subtypes)}", flush=True)
     print(f"[t0] design columns: {list(encoder.names)}", flush=True)
     train, val = t0_training_branches(tr, pack, encoder), t0_training_branches(va, pack, encoder)
     print(f"[t0] train {len(train)} branches, validation {len(val)}", flush=True)
@@ -72,6 +78,7 @@ def main() -> None:
                     direction=str(m.get("direction", "multiscale")), radius_residual=str(m.get("radius_residual", "branch")),
                     direction_options=dict(m.get("direction_options") or {}),
                     limits_options=dict(m.get("limits") or {}), keep_thickness_attempts=int(m.get("keep_thickness_attempts", 0)),
+                    subtype_prior_sds=[float(x) for x in (m.get("subtype_prior_sd") or [])], subtype_gate_prior_sd=float(m.get("subtype_gate_prior_sd", 1.0)),
                     train_conditions=[_cond(r) for r in tr.to_dict("records")])
     run = create_run(cfg, runs_root=resolve_path(cfg["runs_root"]), extra_info={"n_train": len(train), "n_val": len(val), "branches_root": str(d["branches_root"])})
     for name, model in result["models"].items():

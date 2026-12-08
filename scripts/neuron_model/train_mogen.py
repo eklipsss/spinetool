@@ -72,12 +72,13 @@ def prepare_conditions(index, condition_cfg, cond_dim: int, *, resume_dir=None):
 
         enabled = list(enabled) if enabled is not None else None
         encoder = ConditionEncoder(default_blocks(int(cond_dim), enabled), cond_dim=int(cond_dim), enabled=enabled)
-    conditions = spine_conditions(index.frame, resolve_path(condition_cfg.get("metadata_root", "datasets")))
+    tables = [resolve_path(t) for t in condition_cfg.get("compartment_tables") or []]
+    conditions = spine_conditions(index.frame, resolve_path(condition_cfg.get("metadata_root", "datasets")), tables or None)
     excluded = set(condition_cfg.get("exclude_compartments", ["axon_like"]))
     keep = ~conditions["compartment"].isin(excluded)
     vectors = encoder.encode_frame(conditions[keep])
     cond_by_key = dict(zip(index.frame.loc[keep, "spine_key"], vectors))
-    info = {"n_spines": int(keep.sum()), "n_excluded_compartment": int((~keep).sum()), "counts": condition_summary(conditions[keep], encoder),
+    info = {"n_spines": int(keep.sum()), "n_excluded_compartment": int((~keep).sum()), "compartment_tables": [str(t) for t in tables], "counts": condition_summary(conditions[keep], encoder),
             "encoder": encoder.to_dict()}
     return encoder, cond_by_key, info
 

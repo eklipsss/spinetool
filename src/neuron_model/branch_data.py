@@ -226,7 +226,7 @@ def t0_training_branches(table: pd.DataFrame, pack: GeometryPack, encoder) -> Li
         length = float(g["s"][-1])
         soma_mid = None if c["soma_distance_start_nm"] is None else c["soma_distance_start_nm"] + 0.5 * length  # branch midpoint, as in P0
         out.append(T0Branch(g["kappa1"][:-1].astype(float), g["kappa2"][:-1].astype(float), np.log(g["radius"].astype(float)), step,
-                            encoder.row(c["species"], c["cell_type_binary"], c["compartment"], length, soma_mid, c["is_terminal"]),
+                            encoder.row(c["species"], c["cell_type_binary"], c["compartment"], length, soma_mid, c["is_terminal"], c["cell_type"]),
                             group_key(c["species"], c["cell_type_binary"], c["compartment"]), str(row["neuron_id"])))
     return out
 

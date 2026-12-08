@@ -113,6 +113,13 @@ def test_tp_adapter_pairs_sides_by_source_neuron(tmp_path):
     m = g.set_index(["unit_id", g["compartment"].fillna("none")])["radius_median_nm"]
     mr = r.set_index(["unit_id", r["compartment"].fillna("none")])["radius_median_nm"]
     assert np.allclose(m.sort_index().to_numpy(), mr.sort_index().to_numpy(), rtol=0.1)
+    # protocol v2 metrics (2026-12-08): trunk functionals on both sides, surface neighbour of the generated spines (theta of the
+    # placements), pooled density sum(n) / sum(L) near the planted 0.1 / 0.4 per um of the real side
+    for col in ("radius_cv", "kappa_autocorr", "density_mean_per_um", "spines_mean_per_branch"):
+        assert g[col].notna().all() and r[col].notna().all(), col
+    assert g["nn_surface_nm"].notna().any()
+    dens = r.groupby("cell_type_binary")["density_mean_per_um"].median()
+    assert abs(dens["inhibitory"] - 0.1) < 0.05 and abs(dens["excitatory"] - 0.4) < 0.1
 
 
 def test_thinning_keeps_the_positioned_share():
