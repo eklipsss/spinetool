@@ -268,7 +268,10 @@ def main() -> None:
     else:
         stratum = "cell_type_binary"
     if args.cv_datasets:
-        held = neurons[neurons["dataset"].astype(str).isin(set(args.cv_datasets))]
+        # the branch table holds the folder name (H01_Seg, minnie65); compare dataset kinds, as generate_tp does
+        from src.neuron_model.metadata import dataset_kind
+        wanted = {dataset_kind(x) for x in args.cv_datasets}
+        held = neurons[neurons["dataset"].astype(str).map(dataset_kind).isin(wanted)]
         if not len(held):
             raise SystemExit(f"--cv-datasets {args.cv_datasets}: no neurons of these datasets in {args.cv_splits}")
         always = neurons.loc[~neurons["neuron_id"].isin(set(held["neuron_id"])), "neuron_id"]
