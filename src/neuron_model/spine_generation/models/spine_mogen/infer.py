@@ -17,7 +17,6 @@ from ...reconstruction.estimate_normals import estimate_normals
 from ...reconstruction.mesh_validation import validate_mesh
 from ...reconstruction.postprocess import postprocess_mesh
 from ...reconstruction.screened_poisson import PoissonParams, screened_poisson
-from .flow import sample_midpoint
 
 
 def generate_point_clouds(
@@ -51,6 +50,8 @@ def generate_point_clouds(
     not depend on how the list is cut into calls.
     """
     import torch
+
+    from .flow import sample_midpoint  # here, not at the top: reconstruction workers import this module without torch
 
     out = []
     model.eval()
@@ -128,3 +129,15 @@ def write_mogen_sample(
     write_mesh_off(d / "generated_mesh_postprocessed.off", reconstruction["mesh_postprocessed"])
     write_json(d / "mesh_validation_raw.json", reconstruction["validation_raw"])
     write_json(d / "mesh_validation_postprocessed.json", {**reconstruction["validation_postprocessed"], "postprocess_changes": reconstruction["postprocess_changes"]})
+
+
+def reconstruct_and_write_sample(job: Mapping[str, Any]) -> int:
+    """One sample in a reconstruction worker process (generate_spine_twins.py --workers, 2026-12-13): normals -> Poisson ->
+    postprocessing -> files, exactly as the serial path. ``job`` holds only picklable plain data (the point array, not a trimesh:
+    a trimesh loses its ray index through pickling); returns the sample index."""
+    reconstruction = pointcloud_to_mesh(job["points"], k_normal=int(job["k_normal"]), poisson=job["poisson"],
+                                        postprocess_cfg=job["postprocess_cfg"])
+    write_mogen_sample(SampleWriter(job["root"]), job["tag"], int(job["index"]), job["points"], reconstruction, seed=int(job["seed"]),
+                       checkpoint_id=job["checkpoint_id"], inference_config=job["inference_config"], poisson=job["poisson"],
+                       k_normal=int(job["k_normal"]))
+    return int(job["index"])

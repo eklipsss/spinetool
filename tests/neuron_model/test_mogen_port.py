@@ -161,3 +161,30 @@ def test_mouse_mixed_sized_model_builds():
     model = PointInfinity(PointInfinityConfig(cond_dim=10))
     n_params = sum(p.numel() for p in model.parameters())
     assert 5e6 < n_params < 3e7  # the checkpoint is ~224 MB incl. EMA + optimizer state
+
+
+def test_blockwise_knn_equals_the_full_distance_matrix():
+    """2026-12-13: knn_indices builds the distance matrix in blocks of query rows (no [B, N, N, 3] intermediate);
+    the arithmetic per element is the same, so the neighbours are those of the full matrix."""
+    torch.manual_seed(1)
+    coord = torch.randn(3, 101, 3)
+    direct = ((coord[:, :, None, :] - coord[:, None, :, :]) ** 2).sum(-1)
+    full = torch.topk(-direct, 5, dim=-1).indices
+    for rows in (1, 7, 32, 100, 101, 4096):
+        assert torch.equal(knn_indices(coord, 5, block_rows=rows), full)
+
+
+def test_guidance_with_shared_knn_is_the_same_as_knn_on_the_doubled_batch():
+    """2026-12-13: with guidance sample_midpoint computes the k-NN features of y once for both halves of [y, y];
+    the trajectory equals the old one (a plain callable wrapper takes the old path)."""
+    torch.manual_seed(2)
+    model = randomize(PointInfinity(SMALL), seed=3).eval()
+    x0 = torch.randn(3, 40, 3)
+    cond = torch.randn(3, SMALL.cond_dim)
+    with torch.no_grad():
+        shared = sample_midpoint(model, x0, n_steps=4, cond=cond, guidance=1.5)
+        old = sample_midpoint(lambda *a, **k: model(*a, **k), x0, n_steps=4, cond=cond, guidance=1.5)
+        feats = knn_features(x0, SMALL.k_nn)
+        t = torch.full((3,), 0.3)
+        assert torch.equal(model(x0, t, cond, knn_feats=feats), model(x0, t, cond))
+    assert torch.equal(shared, old)

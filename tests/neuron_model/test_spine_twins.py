@@ -114,3 +114,39 @@ def test_match_manifest_links_twin_list_and_manifest_formats():
     assert list(out["twin_id"]) == [0, 1, 2]
     assert list(out["pointcloud_8192_path"].iloc[:2]) == ["pa", "pb"]
     assert pd.isna(out["pointcloud_8192_path"].iloc[2])      # listed spine absent from the manifest: kept, not dropped
+
+
+def test_sample_integrity_check_finds_truncated_and_empty_files(tmp_path):
+    import trimesh
+    from src.neuron_model.spine_generation.experiment.artifacts import write_json, write_mesh_off, write_pointcloud_ply
+    from src.neuron_model.spine_generation.twins import check_sample, sample_complete
+
+    def make(name):
+        d = tmp_path / name
+        write_pointcloud_ply(d / "generated_pointcloud.ply", np.random.default_rng(0).normal(size=(64, 3)))
+        mesh = trimesh.creation.icosphere(subdivisions=1)
+        write_mesh_off(d / "generated_mesh_raw.off", mesh)
+        write_mesh_off(d / "generated_mesh_postprocessed.off", mesh)
+        write_json(d / "mesh_validation_postprocessed.json", {"watertight": True})
+        return d
+
+    good = make("sample_00000")
+    assert sample_complete(good) and check_sample(good) is None
+
+    cut = make("sample_00001")
+    off = cut / "generated_mesh_postprocessed.off"
+    off.write_bytes(off.read_bytes()[: len(off.read_bytes()) // 2])
+    assert sample_complete(cut) and check_sample(cut) is not None
+
+    zeros = make("sample_00002")
+    ply = zeros / "generated_pointcloud.ply"
+    ply.write_bytes(b"\x00" * len(ply.read_bytes()))
+    assert check_sample(zeros) is not None
+
+    no_json = make("sample_00003")
+    (no_json / "mesh_validation_postprocessed.json").unlink()
+    assert not sample_complete(no_json) and check_sample(no_json) is not None
+
+    empty = make("sample_00004")
+    (empty / "generated_mesh_postprocessed.off").write_bytes(b"")
+    assert not sample_complete(empty)

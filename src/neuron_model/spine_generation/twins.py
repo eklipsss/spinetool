@@ -188,3 +188,85 @@ def twin_morphometrics(folder, workers: int = 1) -> pd.DataFrame:
 
 
 __all__ = ["CANDIDATE_STRIDE", "MAX_CANDIDATES", "TWIN_COLUMNS", "choose_accepted", "fit_selectors", "make_twin_list", "match_manifest", "noise_index", "score_with", "twin_conditions", "twin_morphometrics", "twin_spine_key"]
+
+
+# ---- integrity of a generated sample folder (2026-12-13: the Windows machine lost power in the middle of chain BE) ----
+# write_mogen_sample writes the postprocessed mesh, then mesh_validation_postprocessed.json; each file through .tmp + replace,
+# but after a power loss NTFS can keep a renamed file whose data never reached the disk (zero length or zeros).
+SAMPLE_REQUIRED = ("generated_pointcloud.ply", "generated_mesh_postprocessed.off", "mesh_validation_postprocessed.json")
+
+
+def sample_complete(folder) -> bool:
+    """Cheap resume test: every file of SAMPLE_REQUIRED exists and is not empty."""
+    from pathlib import Path
+    d = Path(folder)
+    for name in SAMPLE_REQUIRED:
+        p = d / name
+        try:
+            if p.stat().st_size <= 0:
+                return False
+        except OSError:
+            return False
+    return True
+
+
+def _check_ply(path) -> Optional[str]:
+    data = path.read_bytes()
+    end = data.find(b"end_header\n")
+    if not data.startswith(b"ply\n") or end < 0:
+        return "ply header"
+    header = data[:end].decode("ascii", "replace").split("\n")
+    n = next((int(line.split()[2]) for line in header if line.startswith("element vertex")), None)
+    n_props = sum(1 for line in header if line.startswith("property float"))
+    if n is None or n_props == 0:
+        return "ply header"
+    if len(data) - (end + len(b"end_header\n")) != n * n_props * 4:
+        return "ply length"
+    body = np.frombuffer(data, dtype="<f4", offset=end + len(b"end_header\n"))
+    if not np.isfinite(body).all():
+        return "ply values"
+    return None
+
+
+def _check_off(path) -> Optional[str]:
+    text = path.read_bytes()
+    if b"\x00" in text:
+        return "off zeros"
+    lines = [line for line in text.decode("utf-8", "replace").splitlines() if line.strip() and not line.startswith("#")]
+    if not lines or not lines[0].strip().startswith("OFF"):
+        return "off header"
+    head = lines[0].split()[1:] or lines[1].split()
+    start = 1 if len(lines[0].split()) > 1 else 2
+    try:
+        nv, nf = int(head[0]), int(head[1])
+    except (IndexError, ValueError):
+        return "off counts"
+    if nv <= 0 or nf <= 0 or len(lines) < start + nv + nf:
+        return "off truncated"
+    last = lines[start + nv + nf - 1].split()
+    if len(last) < 4 or int(last[0]) != len(last) - 1:
+        return "off last face"
+    return None
+
+
+def check_sample(folder) -> Optional[str]:
+    """Deep test of one sample folder: None if intact, else the reason (missing / empty file, truncated mesh or point cloud,
+    unreadable JSON)."""
+    import json
+    from pathlib import Path
+    d = Path(folder)
+    for name in SAMPLE_REQUIRED:
+        p = d / name
+        if not p.exists():
+            return f"missing {name}"
+        if p.stat().st_size <= 0:
+            return f"empty {name}"
+    try:
+        for p in d.glob("*.json"):
+            json.loads(p.read_text(encoding="utf-8"))
+        reason = _check_ply(d / "generated_pointcloud.ply") or _check_off(d / "generated_mesh_postprocessed.off")
+        if reason is None and (d / "generated_mesh_raw.off").exists():
+            reason = _check_off(d / "generated_mesh_raw.off")
+    except (ValueError, UnicodeDecodeError, OSError) as exc:
+        return f"unreadable: {type(exc).__name__}: {exc}"[:200]
+    return reason

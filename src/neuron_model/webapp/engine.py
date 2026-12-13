@@ -356,7 +356,8 @@ class BranchGenerator:
         # "unknown" compartment of the page = None for the models (the design's own "unknown" column / group)
         compartment = None if q["compartment"] == UNKNOWN else q["compartment"]
         t_req = {"species": q["species"], "cell_type_binary": q["cell_type_binary"], "compartment": compartment, "length_nm": q["length_nm"],  # условия ветви для T0
-                 "step_nm": b.manifest["defaults"].get("step_nm"), "soma_distance_start_nm": q["soma_distance_start_nm"], "is_terminal": q["is_terminal"]}
+                 "step_nm": b.manifest["defaults"].get("step_nm"), "soma_distance_start_nm": q["soma_distance_start_nm"], "is_terminal": q["is_terminal"],
+                 "cell_type": q.get("cell_type")}  # detailed-type columns of T0 with subtypes (ignored otherwise)
         keep = int(b.manifest.get("models", {}).get("t0", {}).get("keep_thickness_attempts", 0) or 0)  # старые наборы: 0
         trunks, t_summary = generate_trunks(b.t0_model, [t_req], b.trunk_limits, seed=seed_trunk, model_id=f"t0-{b.manifest['sources'].get('t0_model')}",
                                             keep_thickness_attempts=keep)  # T: модель ствола T0

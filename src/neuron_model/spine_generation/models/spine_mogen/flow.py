@@ -277,8 +277,17 @@ def sample_midpoint(
         both = torch.cat([cond, torch.zeros_like(cond)], dim=0)
         w = float(guidance)
 
+        # PointInfinity: the k-NN features of y are computed once and used for both halves (the same values as computing
+        # them on [y, y], half the cost; 2026-12-13)
+        from .pointinfinity import PointInfinity, knn_features
+        share_knn = isinstance(model, PointInfinity) and model.cfg.k_nn > 0
+
         def call(y, tt):
-            v = model(torch.cat([y, y], dim=0), torch.cat([tt, tt], dim=0), both)
+            if share_knn:
+                f = knn_features(y, model.cfg.k_nn)
+                v = model(torch.cat([y, y], dim=0), torch.cat([tt, tt], dim=0), both, knn_feats=torch.cat([f, f], dim=0))
+            else:
+                v = model(torch.cat([y, y], dim=0), torch.cat([tt, tt], dim=0), both)
             v_cond, v_null = v[: y.shape[0]], v[y.shape[0]:]
             return v_null + w * (v_cond - v_null)
     else:

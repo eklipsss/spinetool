@@ -209,7 +209,9 @@ def main() -> None:
                                       {"kappa_radius_edges_nm": args.t0_kappa_radius_edges or None, "radius_min_from_data": args.t0_radius_min_from_data})
             print(f"[generate-tp] T0 limits recalibrated on {len(tr)} train branches: pooled kappa {limits.kappa_max:.3g}, "
                   f"by radius {limits.kappa_max_by_radius}, radius_min {limits.radius_min_nm:.0f} nm", flush=True)
-        t_req = [{k: q[k] for k in ("species", "cell_type_binary", "compartment", "length_nm", "step_nm", "soma_distance_start_nm", "is_terminal")} for q in requests]
+        # cell_type: the detailed-type columns of a T0 fitted with model.subtypes (2026-12-13; ignored by T0 without them)
+        t_req = [{**{k: q[k] for k in ("species", "cell_type_binary", "compartment", "length_nm", "step_nm", "soma_distance_start_nm", "is_terminal")},
+                  "cell_type": q.get("cell_type")} for q in requests]
         if args.t0_neuron != "independent":
             if not model.has_neuron_effect:
                 parser.error(f"--t0-neuron {args.t0_neuron}: T0 variant {chosen} has no neuron effect (use --t0-model parabola_mix_neuron)")

@@ -195,23 +195,30 @@ def timestep_embedding(t: torch.Tensor, dim: int, max_time: float = 1.0) -> torc
     return emb
 
 
-def knn_indices(coord: torch.Tensor, k: int) -> torch.Tensor:
+KNN_BLOCK_ROWS = 1024   # query rows per block of the distance matrix (2026-12-13; 1024 x 8192 x 3 fp32 = 100 MB per cloud)
+
+
+def knn_indices(coord: torch.Tensor, k: int, block_rows: Optional[int] = None) -> torch.Tensor:
     """``[B, N, k]`` nearest-neighbour indices; self included for N <= 8192, excluded above (as MoGen).
 
-    Dense ``[B, N, N]`` distances like the reference ``spatial.knn``: at N=8192
-    that is 256 MB per sample in fp32 - keep the per-step batch modest (or use
-    gradient accumulation) on the 24 GB card.
+    Distances by the direct difference (matches connectomics.jax.spatial.squared_distances), not the
+    expand-of-squares identity (sq_a + sq_b - 2ab): the latter cancels two large, nearly-equal terms down to
+    the tiny true distance, which is numerically unstable in fp32 and was observed to occasionally pick a
+    different nearest neighbour than the reference JAX implementation (check_mogen_parity.py).
+    Since 2026-12-13 the [B, N, N] matrix is built in blocks of ``block_rows`` query points (default
+    KNN_BLOCK_ROWS): the same arithmetic per element, so the same distances and neighbours, without the
+    [B, N, N, 3] intermediate (0.8 GB per cloud at N = 8192), which made generation memory-bound.
     """
     n = coord.shape[1]
     exclude_self = n > KNN_EXCLUDE_SELF_ABOVE
-    # Direct difference (matches connectomics.jax.spatial.squared_distances), not the
-    # expand-of-squares identity (sq_a + sq_b - 2ab): the latter cancels two large,
-    # nearly-equal terms down to the tiny true distance, which is numerically unstable
-    # in fp32 and was observed to occasionally pick a different nearest neighbour than
-    # the reference JAX implementation (check_mogen_parity.py) - same asymptotic cost
-    # (still an [B, N, N] matrix), just computed in a stable order.
-    dist = ((coord[:, :, None, :] - coord[:, None, :, :]) ** 2).sum(-1)
-    idx = torch.topk(-dist, k + int(exclude_self), dim=-1).indices
+    kk = k + int(exclude_self)
+    rows = int(block_rows or KNN_BLOCK_ROWS)
+    parts = []
+    for s in range(0, n, rows):
+        q = coord[:, s:s + rows]
+        dist = ((q[:, :, None, :] - coord[:, None, :, :]) ** 2).sum(-1)
+        parts.append(torch.topk(-dist, kk, dim=-1).indices)
+    idx = parts[0] if len(parts) == 1 else torch.cat(parts, dim=1)
     return idx[..., 1:] if exclude_self else idx
 
 
@@ -238,12 +245,15 @@ class PointInfinity(nn.Module):
         self.Dense_2 = nn.Linear(cfg.point_dim, cfg.coord_dim)  # velocity head
         nn.init.normal_(self.Embed_0.weight, std=l ** -0.5)  # Flax Embed default: variance scaling 1/fan_in
 
-    def forward(self, coord: torch.Tensor, t: torch.Tensor, cond: Optional[torch.Tensor] = None) -> torch.Tensor:
+    def forward(self, coord: torch.Tensor, t: torch.Tensor, cond: Optional[torch.Tensor] = None,
+                knn_feats: Optional[torch.Tensor] = None) -> torch.Tensor:
+        """``knn_feats``: precomputed ``knn_features(coord, k_nn)`` (classifier-free guidance runs the same points twice;
+        flow.sample_midpoint computes them once)."""
         b = coord.shape[0]
         t_emb = self.MlpBlock_0(timestep_embedding(t.reshape(b), self.cfg.latent_dim)[:, None, :])[:, 0, :]
         x = coord
         if self.cfg.k_nn > 0:
-            x = torch.cat([x, knn_features(coord, self.cfg.k_nn)], dim=-1)
+            x = torch.cat([x, knn_features(coord, self.cfg.k_nn) if knn_feats is None else knn_feats], dim=-1)
         x = self.Dense_1(x)
         z = self.Embed_0.weight[None].expand(b, -1, -1)
         tokens = [z, t_emb[:, None, :]]
